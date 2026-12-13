@@ -35,7 +35,7 @@ function useTicker(active: boolean, ms = 100) {
 /** Size of an element's content box, in CSS pixels. */
 function useBoxSize<T extends HTMLElement>() {
   const ref = useRef<T>(null);
-  const [size, setSize] = useState({ w: 390, h: 844 });
+  const [size, setSize] = useState({ w: 390, h: 844, left: 0, top: 0 });
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -43,7 +43,10 @@ function useBoxSize<T extends HTMLElement>() {
       const cs = getComputedStyle(el);
       const w = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
       const h = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-      setSize((o) => (o.w === w && o.h === h ? o : { w, h }));
+      // Safe area insets are padding: the stage is placed from the padding edge, so it moves by them.
+      const left = parseFloat(cs.paddingLeft);
+      const top = parseFloat(cs.paddingTop);
+      setSize((o) => (o.w === w && o.h === h && o.left === left && o.top === top ? o : { w, h, left, top }));
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -359,7 +362,8 @@ export function Table() {
         break;
     }
   }
-  const promptText = timer && timerInText ? t('p.secs', { text: prompt, n: timer.secs }) : prompt;
+  // The seconds are shown but not announced: a live region that changes every second would talk non stop.
+  const promptSecs = timer && timerInText ? t('p.secs', { text: '', n: timer.secs }) : '';
 
   // ---------------------------------------------------------------- caption above the piles
   const lastLog = view.log[view.log.length - 1];
@@ -463,8 +467,7 @@ export function Table() {
   if (mode === 'over' && !showHands) {
     return (
       <>
-        <FinalStandings onSeeHands={() => setShowHands(true)} onLeave={() => setDialog('leave')} />
-        {dialog === 'leave' && <LeaveDialog onClose={() => setDialog(null)} />}
+        <FinalStandings onSeeHands={() => setShowHands(true)} onLeave={leaveRoom} />
       </>
     );
   }
@@ -484,7 +487,7 @@ export function Table() {
     <div className="stage-wrap" ref={wrapRef}>
       <div
         className={`stage ${armed ? 'armed' : ''}`}
-        style={{ width: L.W, height: L.H, transform: `translate(${L.offsetX}px, ${L.offsetY}px) scale(${L.scale})` }}
+        style={{ width: L.W, height: L.H, transform: `translate(${box.left + L.offsetX}px, ${box.top + L.offsetY}px) scale(${L.scale})` }}
         aria-hidden={sheet !== null || dialog !== null ? true : undefined}
       >
         <TableHeader title={header} code={s.code} onScores={() => setSheet('scores')} onMenu={() => setSheet('menu')} />
@@ -493,12 +496,16 @@ export function Table() {
         <section aria-label={t('aria.opponents')}>
           {others.map((p, i) => {
             const seat = L.seats[i]!;
-            const score = showdown ? `${p.score}/${threshold}` : String(p.score);
+            // Seats across the top sit close together: there the score alone, without "/60".
+            const crowdedTop = seat.side === 'top' && others.length >= 6;
+            const score = showdown && !crowdedTop ? `${p.score}/${threshold}` : String(p.score);
+            const tagMax = seat.side === 'top' ? L.topTagW : undefined;
             return (
               <Seat
                 key={p.id}
                 p={p}
                 stageW={L.W}
+                tagMax={tagMax}
                 name={nameOf(p.id)}
                 score={score}
                 scoreWarn={p.score >= threshold * 0.8 || p.lostAtRound !== null}
@@ -535,7 +542,10 @@ export function Table() {
         </div>
         <Hand L={L} me={me} slot={slot} boxed={myTurnBox} threshold={threshold} added={showdown && lr ? lr.totals[me.id] ?? null : null} eightHint={!!peek?.initial && peek.cards.some((c) => c.rank === 8)} />
         <div className={`prompt ${timer?.warn ? 'warn' : ''}`} style={{ top: L.promptY }} role="status">
-          <span>{promptText}</span>
+          <span>
+            {prompt}
+            {promptSecs && <span aria-hidden>{promptSecs}</span>}
+          </span>
           {timer && (
             <span className="timer" aria-hidden>
               <i style={{ width: `${timer.frac * 100}%` }} />

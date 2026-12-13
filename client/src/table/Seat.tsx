@@ -1,6 +1,6 @@
 import type { PlayerViewPlayer } from '@shared/types';
 import { OfflineIcon } from '../components/Icons';
-import { tagCenter, type SeatLayout } from './layout';
+import { TAG_W, tagCenter, type SeatLayout } from './layout';
 import type { TagKind } from './model';
 import type { SlotRender } from './Table';
 
@@ -13,6 +13,7 @@ export interface SeatTagView {
 export function Seat({
   p,
   stageW,
+  tagMax,
   name,
   score,
   scoreWarn,
@@ -25,6 +26,8 @@ export function Seat({
 }: {
   p: PlayerViewPlayer;
   stageW: number;
+  /** Narrower than usual when another seat's tag sits close beside it. */
+  tagMax?: number;
   name: string;
   score: string;
   scoreWarn: boolean;
@@ -41,7 +44,9 @@ export function Seat({
   const nameW = Math.min(Math.max(seat.box.w + 16, 96), stageW - 4);
   const nameLeft = Math.max(2, Math.min(stageW - 2 - nameW, cx - nameW / 2));
   // Same for the tag, whose width is estimated from its text (11px, bold).
-  const tagW = tag ? Math.min(124, Math.round(tag.text.length * 6.6 + 18)) : 0;
+  // In a crowded top row the tag uses smaller type so short words still fit; longer ones end in an ellipsis.
+  const tight = tagMax !== undefined && tagMax < TAG_W;
+  const tagW = tag ? Math.min(TAG_W, tagMax ?? TAG_W, Math.round(tag.text.length * (tight ? 6.4 : 6.6) + (tight ? 14 : 18))) : 0;
   const tagLeft = Math.max(2, Math.min(stageW - 2 - tagW, tagCenter(seat) - tagW / 2));
   const cardsBottom = seat.slots.length ? Math.max(...seat.slots.map((r) => r.y + r.h)) : seat.y + 26 + seat.card.h;
   return (
@@ -69,7 +74,7 @@ export function Seat({
       })}
       {tag && (
         <div className="seat-tag-row" style={{ left: tagLeft, top: cardsBottom + 4, width: tagW }}>
-          <span className={`seat-tag ${tag.kind}`}>{tag.text}</span>
+          <span className={`seat-tag ${tag.kind} ${tight ? 'tight' : ''}`} title={tag.text}>{tag.text}</span>
         </div>
       )}
     </div>

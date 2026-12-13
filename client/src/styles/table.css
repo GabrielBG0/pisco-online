@@ -33,6 +33,7 @@
 .seat-clock i { display: block; height: 100%; background: var(--brass); }
 .seat-tag-row { display: flex; justify-content: center; line-height: 1; }
 .seat-tag { display: inline-block; font-size: 11px; font-weight: 800; padding: 2px 7px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; border-radius: 9px; white-space: nowrap; background: rgba(246, 239, 223, .82); color: var(--dark); }
+.seat-tag.tight { font-size: 10px; padding: 2px 5px; white-space: nowrap; }
 .seat-tag.next, .seat-tag.ready { background: #b9d8ff; color: #24180a; }
 .seat-tag.swapped, .seat-tag.getsCard, .seat-tag.pickingCard, .seat-tag.pointsStop { background: var(--brass); color: var(--dark); }
 .seat-tag.stop, .seat-tag.pointsBad, .seat-tag.lost { background: var(--warn); color: var(--dark); }
@@ -91,7 +92,13 @@
 
 /* ---------- final standings */
 .screen { max-width: 440px; margin: 0 auto; min-height: 100dvh; padding: calc(24px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; }
-.final { text-align: center; }
+.final { text-align: center; height: 100dvh; min-height: 0; }
+/* The list takes what is left and scrolls on its own, so the buttons always stay on screen. */
+.final .standings { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.standings.compact { gap: 6px; }
+.standings.compact li { min-height: 48px; padding: 7px 16px; }
+.standings.compact .who { gap: 4px; }
+.final.compact .final-title { font-size: 36px; }
 .final-over { color: var(--muted); font-weight: 800; font-size: 13px; margin: 8px 0 0; }
 .final-title { font-family: var(--title); font-weight: 900; font-size: 48px; line-height: 1.05; margin: 4px 0; overflow-wrap: anywhere; }
 .final-sub { color: var(--brass); font-weight: 800; margin: 0 0 8px; }

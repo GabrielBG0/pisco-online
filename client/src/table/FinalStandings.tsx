@@ -14,14 +14,14 @@ export function FinalStandings({ onSeeHands, onLeave }: { onSeeHands: () => void
   const max = view.settings.loseThreshold;
   const rounds = view.lastRound?.round ?? view.round;
   return (
-    <main className="screen final">
+    <main className={`screen final ${st.length > 6 ? 'compact' : ''}`}>
       <Toast />
       <p className="final-over">{rounds === 1 ? t('final.overOne') : t('final.over', { n: rounds })}</p>
       <h1 className="final-title">
         {winners.length > 1 ? t('final.tie', { names: winners.map((w) => nameOf(w.playerId)).join(', ') }) : t('final.wins', { name: nameOf(winners[0]?.playerId ?? '') })}
       </h1>
       {winners[0] && <p className="final-sub">{t('final.lowest', { n: winners[0].score })}</p>}
-      <ol className="standings">
+      <ol className={`standings ${st.length > 6 ? 'compact' : ''}`}>
         {st.map((x) => {
           const pct = Math.min(1, x.score / max);
           return (

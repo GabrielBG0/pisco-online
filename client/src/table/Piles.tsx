@@ -91,7 +91,7 @@ export function Piles({
     const r = L.discardArmed;
     return (
       <>
-        <div className="pile-label brass" style={{ left: r.x - 40, top: r.y - 20, width: r.w + 80 }}>
+        <div className="pile-label brass" style={{ left: r.x - 8, top: r.y - 20, width: r.w + 16 }}>
           {t('pile.matchThis')}
         </div>
         <CardView w={r.w} h={r.h} card={top} label={t('aria.discardPile', { card: cardName(lang, top) })} style={at(r)} className="match" />
@@ -103,8 +103,8 @@ export function Piles({
   if (peek) {
     const P = L.peekPanel;
     const two = peek.cards.length > 1;
-    const cw = two ? Math.round((P.w - 36) / 2) : Math.round(Math.min(P.w - 40, L.discard.w * 1.06));
-    const ch = Math.round((cw * L.discard.h) / L.discard.w);
+    const cw = Math.floor((two ? (P.w - 36) / 2 : Math.min(P.w - 40, L.discard.w * 1.06)) * L.peekScale);
+    const ch = Math.floor((cw * L.discard.h) / L.discard.w);
     const whose = (r: SlotRef) =>
       two
         ? t('pile.slot', { name: r.playerId === view.you ? t('you.label') : nameOf(r.playerId), n: r.slot + 1 })

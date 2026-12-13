@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tableLayout, rectsOverlap, tagCenter, type Rect } from '../client/src/table/layout';
+import { tableLayout, rectsOverlap, seatCards, tagRect, type Rect } from '../client/src/table/layout';
 
 const VIEWPORTS: [number, number][] = [
   [390, 844],
@@ -39,11 +39,22 @@ describe('table layout', () => {
                 // Clear of the header buttons, and the tag (up to 80 wide, centred) clear of the hand.
                 for (const r of s.slots) expect(rectsOverlap(r, L.headerButtons), `seat ${i} vs header`).toBe(false);
                 if (!armed) {
-                  const cx = tagCenter(s);
-                  const bottom = Math.max(...s.slots.map((r) => r.y + r.h));
-                  expect(rectsOverlap({ x: cx - 40, y: bottom + 4, w: 80, h: 16 }, L.hand.box), `seat ${i} tag vs hand`).toBe(false);
+                  const tag = tagRect(s, L.topTagW);
+                  expect(rectsOverlap(tag, L.hand.box), `seat ${i} tag vs hand`).toBe(false);
+                  L.seats.forEach((o, j) => {
+                    if (j !== i) expect(rectsOverlap(tag, seatCards(o)), `seat ${i} tag vs seat ${j}`).toBe(false);
+                  });
+                  // The caption, peek panel and drawn card stay clear of seats and their tags.
+                  for (const r of [seatCards(s), tag]) {
+                    expect(rectsOverlap(r, L.caption), `seat ${i} vs caption`).toBe(false);
+                    expect(rectsOverlap(r, L.peekPanel), `seat ${i} vs peek panel`).toBe(false);
+                    expect(rectsOverlap(r, L.drawn.card), `seat ${i} vs drawn card`).toBe(false);
+                  }
                 }
               });
+              expect(L.peekPanel.y + L.peekPanel.h, 'peek panel above the hand').toBeLessThanOrEqual(L.hand.box.y);
+              expect(L.peekScale, 'peeked cards stay readable').toBeGreaterThanOrEqual(0.6);
+              if (!armed) expect(L.caption.w, 'caption has room').toBeGreaterThanOrEqual(120);
               // Hand fits, above the prompt and right of the "You" block.
               for (const h of L.hand.slots) {
                 expect(inside(h, L.W, L.H)).toBe(true);

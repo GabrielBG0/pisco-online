@@ -164,6 +164,8 @@ export interface TableLayout {
   drawn: { card: Rect; deck: Rect; zone: Rect; labelY: number; inline: boolean };
   /** Large peek panel over the piles. */
   peekPanel: Rect;
+  /** Peeked cards are drawn at this fraction of their usual size when the panel is short of room. */
+  peekScale: number;
   seats: SeatLayout[];
   hand: { slots: Rect[]; box: Rect; card: Size; cols: number };
   you: { x: number; y: number; w: number };
@@ -172,6 +174,8 @@ export interface TableLayout {
   header: Rect;
   /** Scores and menu buttons: seats keep clear of them. */
   headerButtons: Rect;
+  /** Widest a tag under a top seat can be (less than usual when several seats share the top). */
+  topTagW: number;
 }
 
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -224,6 +228,21 @@ function seatGeometry(anchor: SeatAnchor, nSlots: number, card: Size, withTag = 
   // Tags are hidden while jumping, so they only take room otherwise.
   const box = { x, y, w: blockW, h: NAME_H + blockH + (withTag ? TAG_H : 0) };
   return { side: anchor.side, x, y, card, gap, cols, rows, box, slots };
+}
+
+export const TAG_W = 96;
+const CAPTION_2_LINES = 34;
+
+/** The seat's cards (and name), without the tag row. */
+export function seatCards(g: SeatLayout): Rect {
+  return { x: g.box.x, y: g.box.y, w: g.box.w, h: NAME_H + g.rows * g.card.h + (g.rows - 1) * g.gap };
+}
+
+/** Room a seat's tag takes: up to TAG_W wide, centred under the seat's outer columns. */
+export function tagRect(g: SeatLayout, topW = TAG_W): Rect {
+  const c = seatCards(g);
+  const w = g.side === 'top' ? topW : TAG_W;
+  return { x: tagCenter(g) - w / 2, y: c.y + c.h, w, h: TAG_H };
 }
 
 /** Where a seat's tag is centred: under the outer 2 columns for side seats, so extra columns do not push it inward. */
@@ -419,43 +438,69 @@ export function tableLayout(input: LayoutInput): TableLayout {
     armed ? { x: discardArmed.x, y: discardArmed.y - 20, w: discardArmed.w, h: 20 } : caption,
   ]);
   const headerButtons: Rect = { x: W - 104, y: 0, w: 104, h: 54 };
+  // The hand plus the label row above it ("8 is worth 0").
+  const handLabelBox: Rect = { ...handBox, y: handBox.y - 16, h: handBox.h + 16 };
   const youBox: Rect = { x: p.you.x, y: p.you.y + dyBottom, w: Math.max(60, handBox.x - p.you.x - 6), h: 48 };
-  const placed: SeatLayout[] = [];
-  const seats: SeatLayout[] = new Array(anchors.length);
-  // Lower side seats first, then upper ones, then the top: when seats crowd each other, the upper one shrinks.
-  const rank = (n: AnchorName) => (n === 'LL' || n === 'LR' ? 0 : n === 'UL' || n === 'UR' ? 1 : 2);
-  const order = anchors.map((name, i) => ({ name, i })).sort((a, b) => rank(a.name) - rank(b.name));
-  for (const { name, i } of order) {
-    const a = anchorPos[name]!;
-    const side = sideOf(name);
-    const base = name === 'TC' ? tcCard : card;
-    const anchor = { x: a.x, y: a.y + dyTable, side };
-    let size = base;
-    let s = seatGeometry(anchor, input.opponents[i]!, size, !armed);
-    // The tag row only has to stay clear of other seats and the hand, so piles are tested without it.
-    const cards = (g: SeatLayout): Rect => ({ ...g.box, h: g.box.h - (armed ? 0 : TAG_H) });
-    const blocked = (g: SeatLayout) =>
-      overlaps(cards(g), pileArea) ||
-      g.box.x < 0 ||
-      g.box.x + g.box.w > W ||
-      overlaps(g.box, handBox) ||
-      overlaps(g.box, headerButtons) ||
-      overlaps(g.box, youBox) ||
-      placed.some((o) => overlaps(g.box, o.box));
-    while (blocked(s) && size.w > 14) {
-      const w = size.w - 1;
-      size = { w, h: Math.round((w * base.h) / base.w) };
-      // Right seats keep their outer edge, top seats their centre.
-      const ax = side === 'right' ? a.x + (2 * base.w + seatGap(base.w)) - (2 * w + seatGap(w)) : side === 'top' ? a.x + (base.w - w) : a.x;
-      s = seatGeometry({ ...anchor, x: ax }, input.opponents[i]!, size, !armed);
+  // Seats across the top share the room between their centres for their tags.
+  const topCentres = anchors.filter((n) => sideOf(n) === 'top').map((n) => anchorPos[n]!.x + (2 * card.w + seatGap(card.w)) / 2).sort((a, b) => a - b);
+  let topTagW = TAG_W;
+  for (let k = 1; k < topCentres.length; k++) topTagW = Math.min(topTagW, Math.floor(topCentres[k]! - topCentres[k - 1]! - 4));
+  // Seats are placed one by one and each shrinks until it is clear of the ones before it, so the later seat gives way.
+  // Lower side seats always go first; then the upper side seats and the top row are tried in both orders, and the
+  // order that keeps the smallest card largest wins.
+  const placeSeats = (topFirst: boolean): SeatLayout[] => {
+    const placed: SeatLayout[] = [];
+    const seats: SeatLayout[] = new Array(anchors.length);
+    const rank = (n: AnchorName) => (n === 'LL' || n === 'LR' ? 0 : n === 'UL' || n === 'UR' ? (topFirst ? 2 : 1) : topFirst ? 1 : 2);
+    const order = anchors.map((name, i) => ({ name, i })).sort((a, b) => rank(a.name) - rank(b.name));
+    for (const { name, i } of order) {
+      const a = anchorPos[name]!;
+      const side = sideOf(name);
+      const base = name === 'TC' ? tcCard : card;
+      const anchor = { x: a.x, y: a.y + dyTable, side };
+      let size = base;
+      let s = seatGeometry(anchor, input.opponents[i]!, size, !armed);
+      // The tag row only has to stay clear of other seats and the hand, so piles are tested without it.
+      // The tag can be wider than a narrow seat, so it is tested as its own rect (seat tags may touch each other: they clip).
+      const tagOf = (g: SeatLayout): Rect[] => (armed ? [] : [tagRect(g, topTagW)]);
+      const blocked = (g: SeatLayout) =>
+        overlaps(seatCards(g), pileArea) ||
+        g.box.x < 0 ||
+        g.box.x + g.box.w > W ||
+        [seatCards(g), ...tagOf(g)].some((r) => overlaps(r, handLabelBox) || overlaps(r, youBox) || overlaps(r, headerButtons)) ||
+        placed.some((o) => overlaps(seatCards(g), seatCards(o)) || tagOf(g).some((t) => overlaps(t, seatCards(o))) || tagOf(o).some((t) => overlaps(t, seatCards(g))));
+      while (blocked(s) && size.w > 14) {
+        const w = size.w - 1;
+        size = { w, h: Math.round((w * base.h) / base.w) };
+        // Right seats keep their outer edge, top seats their centre.
+        const ax = side === 'right' ? a.x + (2 * base.w + seatGap(base.w)) - (2 * w + seatGap(w)) : side === 'top' ? a.x + (base.w - w) : a.x;
+        s = seatGeometry({ ...anchor, x: ax }, input.opponents[i]!, size, !armed);
+      }
+      placed.push(s);
+      seats[i] = s;
     }
-    placed.push(s);
-    seats[i] = s;
-  }
+    return seats;
+  };
+  const minCard = (ss: SeatLayout[]) => Math.min(...ss.map((g) => g.card.w));
+  const upperFirst = placeSeats(false);
+  const topFirst = anchors.some((n) => sideOf(n) === 'top') ? placeSeats(true) : upperFirst;
+  const seats = minCard(topFirst) > minCard(upperFirst) ? topFirst : upperFirst;
 
   // The caption sits above the piles unless a seat (with its tag) reaches down there; then it goes under the pile labels.
   let captionBox = caption;
-  if (seats.some((g) => overlaps(g.box, caption))) captionBox = { ...caption, y: labelY + 22 };
+  const seatRects = seats.flatMap((g) => [seatCards(g), ...(armed ? [] : [tagRect(g, topTagW)])]);
+  if (seatRects.some((r) => overlaps(r, caption))) captionBox = { ...caption, y: labelY + 22, h: CAPTION_2_LINES };
+  // Keep it between the side seats at its height, so long lines wrap instead of running under their cards.
+  {
+    let left = captionBox.x;
+    let right = captionBox.x + captionBox.w;
+    for (const r of seatRects) {
+      if (r.y >= captionBox.y + captionBox.h || r.y + r.h <= captionBox.y) continue;
+      if (r.x + r.w / 2 < W / 2) left = Math.max(left, r.x + r.w + 6);
+      else right = Math.min(right, r.x - 6);
+    }
+    captionBox = { ...captionBox, x: left, w: Math.max(0, right - left) };
+  }
 
   // Drawn card: below the piles when there is room, otherwise in the pile row.
   const below = { top: labelY + 22, bottom: handBox.y - 6 };
@@ -485,7 +530,18 @@ export function tableLayout(input: LayoutInput): TableLayout {
   }
 
   const pw = Math.round(Math.min(W - 140, discard.w * 1.4 + 20));
-  const peekPanel = { x: Math.round(W / 2 - pw / 2), y: pileTop - 28, w: pw, h: Math.round(discard.h * 1.25 + 66) };
+  // Panel = cards plus 62 (border, padding, title, gaps, timer). Its cards shrink when the room below the seats is short.
+  const cardW1 = Math.min(pw - 40, discard.w * 1.06);
+  const cardW2 = (pw - 36) / 2;
+  const cardH0 = (Math.max(cardW1, cardW2) * discard.h) / discard.w;
+  const PEEK_EXTRA = 62;
+  let peekPanel = { x: Math.round(W / 2 - pw / 2), y: pileTop - 28, w: pw, h: Math.ceil(cardH0 + PEEK_EXTRA) };
+  for (const r of seats.map((g) => union([seatCards(g), tagRect(g, topTagW)]))) {
+    if (overlaps(r, peekPanel)) peekPanel = { ...peekPanel, y: r.y + r.h + 4 };
+  }
+  const room = handBox.y - 4 - peekPanel.y;
+  const peekScale = Math.min(1, (room - PEEK_EXTRA) / cardH0);
+  peekPanel = { ...peekPanel, h: Math.ceil(cardH0 * peekScale + PEEK_EXTRA) };
 
   return {
     preset: p.id,
@@ -502,6 +558,7 @@ export function tableLayout(input: LayoutInput): TableLayout {
     caption: captionBox,
     drawn,
     peekPanel,
+    peekScale,
     seats,
     hand: { slots: handSlots, box: handBox, card: { w: hw, h: hh }, cols },
     you: { x: p.you.x, y: p.you.y + dyBottom, w: Math.max(60, handBox.x - p.you.x - 6) },
@@ -509,5 +566,6 @@ export function tableLayout(input: LayoutInput): TableLayout {
     bar: { x: 16, y: p.bar.y + dyBottom, w: W - 32, h: p.bar.h },
     header: { x: 0, y: 0, w: W, h: HEADER_H },
     headerButtons,
+    topTagW,
   };
 }

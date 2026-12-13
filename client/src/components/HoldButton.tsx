@@ -75,6 +75,12 @@ export function HoldButton({
         (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
         begin();
       }}
+      onPointerMove={(e) => {
+        // Touch pointers are captured by the button, so pointerleave never fires: check the position instead.
+        if (start.current === null) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) stop();
+      }}
       onPointerUp={stop}
       onPointerCancel={stop}
       onPointerLeave={stop}
