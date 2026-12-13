@@ -182,6 +182,28 @@ export async function createInvite(): Promise<{ invite?: string; error?: string 
   return { error: typeof data.error === 'string' ? data.error : 'generic' };
 }
 
+export interface InviteInfo {
+  id: number;
+  hint: string;
+  createdAt: number;
+  status: 'available' | 'used' | 'revoked';
+  usedBy: string | null;
+  usedAt: number | null;
+}
+
+const errorOf = (data: Record<string, unknown>) => (typeof data.error === 'string' ? data.error : 'generic');
+
+export async function listInvites(): Promise<{ invites?: InviteInfo[]; error?: string }> {
+  const { status, data } = await api('/api/admin/invites', { token: state.user?.token });
+  return status === 200 && Array.isArray(data.invites) ? { invites: data.invites as InviteInfo[] } : { error: errorOf(data) };
+}
+
+/** Returns an error code, or null on success. */
+export async function revokeInvite(id: number): Promise<string | null> {
+  const { status, data } = await api('/api/admin/invites/revoke', { body: { id }, token: state.user?.token });
+  return status === 200 ? null : errorOf(data);
+}
+
 export async function logout() {
   const token = state.user?.token;
   if (token) void api('/api/logout', { body: {}, token });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { authenticate, connect, createInvite, createRoom, joinRoom, kick, leaveRoom, logout, savedName, setSettings, startGame, useStore, setLang } from './store';
+import { authenticate, connect, createInvite, createRoom, joinRoom, kick, leaveRoom, listInvites, logout, revokeInvite, savedName, setSettings, startGame, useStore, setLang, type InviteInfo } from './store';
 import { translate } from './i18n';
 import { useT } from './useT';
 import { Table } from './Table';
@@ -122,15 +122,40 @@ function AdminPanel() {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [invites, setInvites] = useState<InviteInfo[] | null>(null);
+  const showError = (code: string) => {
+    const key = `err.${code}`;
+    setError(translate(lang, key) === key ? translate(lang, 'err.generic') : translate(lang, key));
+  };
+  const refresh = async () => {
+    const r = await listInvites();
+    if (r.invites) setInvites(r.invites);
+    else showError(r.error ?? 'generic');
+  };
+  const toggle = () => {
+    setOpen(!open);
+    setError('');
+    if (!open) void refresh();
+  };
+  const revoke = async (inv: InviteInfo) => {
+    if (!window.confirm(t('admin.confirmRevoke', { code: label(inv) }))) return;
+    setError('');
+    const code = await revokeInvite(inv.id);
+    if (code) showError(code);
+    else if (invite.startsWith(inv.hint) && inv.hint) setInvite('');
+    await refresh();
+  };
+  const label = (inv: InviteInfo) => (inv.hint ? `${inv.hint}-****-****` : `#${inv.id}`);
   const create = async () => {
     setBusy(true);
     setError('');
     setCopied(false);
     const r = await createInvite();
     setBusy(false);
-    if (r.invite) return setInvite(r.invite);
-    const key = `err.${r.error}`;
-    setError(translate(lang, key) === key ? translate(lang, 'err.generic') : translate(lang, key));
+    if (!r.invite) return showError(r.error ?? 'generic');
+    setInvite(r.invite);
+    if (open) await refresh();
   };
   const copy = async () => {
     try {
@@ -151,6 +176,25 @@ function AdminPanel() {
       )}
       {error && <p className="form-error" role="alert">{error}</p>}
       <button className="btn ghost" type="button" disabled={busy} onClick={create}>{t('admin.createInvite')}</button>
+      <button className="btn ghost" type="button" aria-expanded={open} onClick={toggle}>{open ? t('admin.hide') : t('admin.manage')}</button>
+      {open && invites && (invites.length === 0 ? (
+        <p className="hint">{t('admin.none')}</p>
+      ) : (
+        <ul className="invite-list">
+          {invites.map((inv) => (
+            <li key={inv.id} className={inv.status}>
+              <div>
+                <code>{label(inv)}</code>
+                <strong>{inv.status === 'used' ? t('admin.used', { name: inv.usedBy ?? '?' }) : inv.status === 'revoked' ? t('admin.revoked') : t('admin.available')}</strong>
+                <small>{t('admin.createdOn', { date: new Date(inv.createdAt).toLocaleDateString(lang) })}</small>
+              </div>
+              {inv.status === 'available' && (
+                <button className="mini-btn" type="button" onClick={() => void revoke(inv)}>{t('admin.revoke')}</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      ))}
     </section>
   );
 }

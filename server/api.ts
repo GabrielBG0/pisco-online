@@ -1,5 +1,5 @@
 /**
- * HTTP API for accounts: /api/config, /api/register, /api/login, /api/logout, /api/me, /api/admin/invites.
+ * HTTP API for accounts: /api/config, /api/register, /api/login, /api/logout, /api/me, /api/admin/invites[/revoke].
  * The client may live on another origin (Vercel), so sessions travel in an Authorization header, not cookies.
  */
 import type http from 'node:http';
@@ -139,13 +139,25 @@ export function createApi(opts: ApiOptions) {
       const user = auth.verify(bearer(req));
       return send(res, user ? 200 : 401, user ? { username: user.username, isAdmin: user.isAdmin } : { error: 'UNAUTHENTICATED' }), true;
     }
-    if (url.pathname === '/api/admin/invites' && req.method === 'POST') {
+    if (url.pathname.startsWith('/api/admin/')) {
       // The role is read from the database on every request, never taken from the client.
       const user = auth.verify(bearer(req));
-      const error = !user ? 'UNAUTHENTICATED' : !user.isAdmin ? 'FORBIDDEN' : invitesByAdmin.blocked(String(user.id)) ? 'TOO_MANY_ATTEMPTS' : null;
-      if (error) return send(res, STATUS[error]!, { error }), true;
-      invitesByAdmin.hit(String(user!.id));
-      return send(res, 201, { invite: auth.createInvite() }), true;
+      if (!user) return send(res, 401, { error: 'UNAUTHENTICATED' }), true;
+      if (!user.isAdmin) return send(res, 403, { error: 'FORBIDDEN' }), true;
+
+      if (url.pathname === '/api/admin/invites' && req.method === 'GET') return send(res, 200, { invites: auth.listInvites() }), true;
+      if (url.pathname === '/api/admin/invites' && req.method === 'POST') {
+        if (invitesByAdmin.blocked(String(user.id))) return send(res, 429, { error: 'TOO_MANY_ATTEMPTS' }), true;
+        invitesByAdmin.hit(String(user.id));
+        return send(res, 201, { invite: auth.createInvite() }), true;
+      }
+      if (url.pathname === '/api/admin/invites/revoke' && req.method === 'POST') {
+        const id = (await readJson(req))?.id;
+        if (typeof id !== 'number' || !Number.isSafeInteger(id)) return send(res, 400, { error: 'BAD_REQUEST' }), true;
+        const ok = auth.revokeInvite(id);
+        return send(res, ok ? 200 : 409, ok ? { ok: true } : { error: 'NOT_REVOCABLE' }), true;
+      }
+      return send(res, 404, { error: 'NOT_FOUND' }), true;
     }
     if (url.pathname === '/api/logout' && req.method === 'POST') {
       const token = bearer(req);

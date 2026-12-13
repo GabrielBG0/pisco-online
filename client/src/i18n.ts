@@ -137,6 +137,16 @@ const en = {
   'admin.copied': 'Code copied',
   'admin.inviteHint': 'Each code works once',
   'err.FORBIDDEN': 'You are not allowed to do that',
+  'admin.manage': 'Manage invites',
+  'admin.hide': 'Hide invites',
+  'admin.none': 'No invites yet',
+  'admin.available': 'Available',
+  'admin.used': 'Used by {name}',
+  'admin.revoked': 'Revoked',
+  'admin.createdOn': 'Created {date}',
+  'admin.revoke': 'Revoke',
+  'admin.confirmRevoke': 'Revoke invite {code}? It will stop working.',
+  'err.NOT_REVOCABLE': 'That invite was already used or revoked',
   'lang.switch': 'PT',
 } as const;
 
@@ -278,6 +288,16 @@ const ptBR: Record<Key, string> = {
   'admin.copied': 'Código copiado',
   'admin.inviteHint': 'Cada código funciona uma vez',
   'err.FORBIDDEN': 'Você não tem permissão para isso',
+  'admin.manage': 'Gerenciar convites',
+  'admin.hide': 'Esconder convites',
+  'admin.none': 'Nenhum convite ainda',
+  'admin.available': 'Disponível',
+  'admin.used': 'Usado por {name}',
+  'admin.revoked': 'Revogado',
+  'admin.createdOn': 'Criado em {date}',
+  'admin.revoke': 'Revogar',
+  'admin.confirmRevoke': 'Revogar o convite {code}? Ele deixará de funcionar.',
+  'err.NOT_REVOCABLE': 'Esse convite já foi usado ou revogado',
   'lang.switch': 'EN',
 };
 

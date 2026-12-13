@@ -84,6 +84,34 @@ describe('auth', () => {
     expect((await post('/api/admin/invites', {}, headers)).status).toBe(403);
   });
 
+  it('lists invites with who used them and revokes unused ones', async () => {
+    auth.setAdmin('alice', true);
+    const { token } = (await (await post('/api/login', { username: 'alice', password: PW })).json()) as { token: string };
+    const headers = { authorization: `Bearer ${token}` };
+    const list = async () =>
+      ((await (await fetch(base + '/api/admin/invites', { headers })).json()) as { invites: { id: number; hint: string; status: string; usedBy: string | null }[] }).invites;
+
+    const used = auth.createInvite();
+    await post('/api/register', { username: 'frank', password: PW, invite: used });
+    const spare = auth.createInvite();
+    const find = async (code: string) => (await list()).find((i) => i.hint === code.slice(0, 4))!;
+
+    expect(await find(used)).toMatchObject({ status: 'used', usedBy: 'frank' });
+    expect(await find(spare)).toMatchObject({ status: 'available', usedBy: null });
+    expect(JSON.stringify(await list())).not.toContain(spare.replace(/-/g, ''));
+
+    const { id } = await find(spare);
+    expect((await post('/api/admin/invites/revoke', { id }, headers)).status).toBe(200);
+    expect((await find(spare)).status).toBe('revoked');
+    expect(await auth.register('grace', PW, spare)).toEqual({ ok: false, code: 'BAD_INVITE' });
+    expect((await post('/api/admin/invites/revoke', { id }, headers)).status).toBe(409);
+    expect((await post('/api/admin/invites/revoke', { id: (await find(used)).id }, headers)).status).toBe(409);
+
+    auth.setAdmin('alice', false);
+    expect((await fetch(base + '/api/admin/invites', { headers })).status).toBe(403);
+    expect((await post('/api/admin/invites/revoke', { id }, headers)).status).toBe(403);
+  });
+
   it('locks a username out after repeated failures', async () => {
     let last = 0;
     for (let i = 0; i < 9; i++) last = (await post('/api/login', { username: 'dave', password: 'wrong password!' })).status;
