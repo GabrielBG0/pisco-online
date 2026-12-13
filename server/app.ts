@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { Hub, type HubOptions } from './hub';
+import { clientIp, createApi, originAllowed } from './api';
+import type { AuthService } from './auth';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -22,6 +24,14 @@ export interface AppOptions extends HubOptions {
   host?: string;
   /** Folder with the built client. */
   staticDir?: string;
+  /** Accounts. When set, the API and WebSocket require login; when absent the server is open (LAN play, tests). */
+  auth?: AuthService;
+  /** Extra origins (for example the Vercel site) allowed to call the API and open the WebSocket. */
+  allowedOrigins?: string[];
+  /** Trust X-Forwarded-For from a reverse proxy such as Caddy. */
+  trustProxy?: boolean;
+  /** Simultaneous WebSocket connections allowed per IP. */
+  maxConnsPerIp?: number;
 }
 
 export interface RunningApp {
@@ -38,10 +48,33 @@ export interface RunningApp {
  */
 export function startApp(opts: AppOptions = {}): Promise<RunningApp> {
   const staticDir = opts.staticDir ? path.resolve(opts.staticDir) : null;
-  const hub = new Hub(opts);
+  const hub = new Hub({ ...opts, authenticate: opts.auth ? (t) => opts.auth!.verify(t) : undefined });
+  const allowedOrigins = opts.allowedOrigins ?? [];
+  const trustProxy = opts.trustProxy ?? false;
+  const api = createApi({ auth: opts.auth ?? null, allowedOrigins, trustProxy });
+  const connsPerIp = new Map<string, number>();
+  const maxConns = opts.maxConnsPerIp ?? 20;
+  // The client may be served from another origin, so its API and socket must be allowed by CSP.
+  const connectSrc = ["'self'", ...allowedOrigins, ...allowedOrigins.map((o) => o.replace(/^http/, 'ws'))].join(' ');
+  const SECURITY_HEADERS = {
+    'content-security-policy': `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ${connectSrc}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+    'x-frame-options': 'DENY',
+    'referrer-policy': 'no-referrer',
+    'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+    'cross-origin-opener-policy': 'same-origin',
+  };
 
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
+    res.setHeader('x-content-type-options', 'nosniff');
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+    try {
+      if (await api.handle(req, res)) return;
+    } catch (err) {
+      opts.log?.(`api error: ${(err as Error).stack}`);
+      if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
+      return void res.end('{"error":"SERVER_ERROR"}');
+    }
     if (url.pathname === '/healthz') {
       res.writeHead(200, { 'content-type': 'text/plain' });
       return void res.end('ok');
@@ -67,7 +100,6 @@ export function startApp(opts: AppOptions = {}): Promise<RunningApp> {
     const headers: Record<string, string> = {
       'content-type': MIME[ext] ?? 'application/octet-stream',
       'cache-control': file.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache',
-      'x-content-type-options': 'nosniff',
     };
     res.writeHead(200, headers);
     fs.createReadStream(file).pipe(res);
@@ -77,7 +109,25 @@ export function startApp(opts: AppOptions = {}): Promise<RunningApp> {
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname !== '/ws') return void socket.destroy();
-    wss.handleUpgrade(req, socket, head, (ws) => hub.attach(ws));
+    if (!originAllowed(req, allowedOrigins)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return void socket.destroy();
+    }
+    const ip = clientIp(req, trustProxy);
+    const n = connsPerIp.get(ip) ?? 0;
+    if (n >= maxConns) {
+      socket.write('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
+      return void socket.destroy();
+    }
+    connsPerIp.set(ip, n + 1);
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.on('close', () => {
+        const left = (connsPerIp.get(ip) ?? 1) - 1;
+        if (left <= 0) connsPerIp.delete(ip);
+        else connsPerIp.set(ip, left);
+      });
+      hub.attach(ws);
+    });
   });
 
   return new Promise((resolve) => {
@@ -91,6 +141,7 @@ export function startApp(opts: AppOptions = {}): Promise<RunningApp> {
         close: () =>
           new Promise<void>((done) => {
             hub.close();
+            api.stop();
             wss.close();
             server.closeAllConnections?.();
             server.close(() => done());

@@ -155,3 +155,9 @@ h2, h3 { margin: 6px 0; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
 @media (max-height: 600px) { .opps { max-height: 22dvh; } .log { min-height: 2.2em; } }
+
+/* Accounts */
+.auth-form { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+.form-error { color: #ffb4a8; margin: 0; font-size: 0.95rem; }
+.signed-in { margin: 0; opacity: 0.9; }
+.link-btn { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; font: inherit; cursor: pointer; }

@@ -84,3 +84,22 @@ Lowest total wins a round. Ace 1, 2 to 7 and 9, 10 face value, **8 is 0**, J, Q,
 ## Security and robustness
 
 JSON messages are validated and size-capped (4 KB), actions are rate limited per socket (token bucket), room codes use letters without I and O, rooms idle for 6 hours are removed, heartbeat ping every 15 seconds drops dead sockets after 40 seconds while keeping the seat, and the client reconnects with exponential backoff from 500 ms to 5 s and shows a "Reconnecting..." banner.
+
+
+## Accounts and security
+
+The server requires login by default. Accounts live in a SQLite file (`data/pisco.db`, Node 22.13+ built-in `node:sqlite`).
+
+- Passwords are hashed with scrypt; session tokens are random and only their SHA-256 is stored. Sessions last 30 days and `Log out` revokes them.
+- Signup is invite only. Create codes on the server with `npm run invite [count]`. Set `SIGNUP=open` or `SIGNUP=closed` to change that.
+- The WebSocket must authenticate within 8 seconds, and in game the display name is the account name (the client cannot choose another).
+- Login and signup are rate limited per IP and per username, the API and WebSocket check `Origin` against `ALLOWED_ORIGINS`, and there are per IP connection caps, a rooms per user cap, and security headers (CSP, frame, referrer).
+- `AUTH=off` disables login for playing on a home network. Do not expose that mode to the internet.
+
+Environment variables: `PORT`, `HOST`, `AUTH`, `SIGNUP`, `DB_PATH`, `ALLOWED_ORIGINS`, `TRUST_PROXY` (see `server/index.ts`).
+
+## Deploying (Vercel client + Oracle VM server)
+
+1. VM: clone, `npm ci && npm run build`, copy `deploy/pisco.env.example` to `/etc/pisco.env` (mode 600) and edit it, install `deploy/pisco.service`, add `deploy/Caddyfile.snippet` to Caddy, open DNS for the API subdomain.
+2. Create the first invite on the VM: `npm run invite`.
+3. Vercel: import the repo (settings come from `vercel.json`) and set `VITE_SERVER_URL=https://pisco-api.gabrielbg.dev`.

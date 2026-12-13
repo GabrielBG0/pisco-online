@@ -1,0 +1,9 @@
+# Append to /etc/caddy/Caddyfile, then: sudo systemctl reload caddy
+# Needs a DNS A record: pisco-api.gabrielbg.dev -> the VM public IP
+pisco-api.gabrielbg.dev {
+    reverse_proxy 127.0.0.1:3100
+    header {
+        Strict-Transport-Security "max-age=63072000"
+        -Server
+    }
+}

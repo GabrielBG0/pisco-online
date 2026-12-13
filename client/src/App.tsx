@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { connect, createRoom, joinRoom, kick, leaveRoom, savedName, setSettings, startGame, useStore, setLang } from './store';
+import { authenticate, connect, createRoom, joinRoom, kick, leaveRoom, logout, savedName, setSettings, startGame, useStore, setLang } from './store';
+import { translate } from './i18n';
 import { useT } from './useT';
 import { Table } from './Table';
 import { LIMITS } from '@shared/constants';
@@ -14,7 +15,20 @@ export function App() {
   const view = useStore((s) => s.view);
   const status = useStore((s) => s.status);
   const toastMsg = useStore((s) => s.toast);
+  const authRequired = useStore((s) => s.authRequired);
+  const user = useStore((s) => s.user);
   const t = useT();
+  if (authRequired === null) {
+    return <div className="app"><main className="home"><p className="tag">{t('auth.checking')}</p></main></div>;
+  }
+  if (authRequired && !user) {
+    return (
+      <div className="app">
+        {toastMsg && <div className="toast" role="alert">{toastMsg}</div>}
+        <Login />
+      </div>
+    );
+  }
   return (
     <div className="app">
       {status !== 'open' && (
@@ -38,10 +52,75 @@ function LangButton() {
   );
 }
 
+function Login() {
+  const t = useT();
+  const lang = useStore((s) => s.lang);
+  const signup = useStore((s) => s.signup);
+  const busy = useStore((s) => s.authBusy);
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [invite, setInvite] = useState('');
+  const [error, setError] = useState('');
+  const canRegister = signup !== 'closed';
+  const ready = username.length >= 3 && password.length > 0 && (mode === 'login' || signup !== 'invite' || invite.trim().length > 0);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ready || busy) return;
+    setError('');
+    const code = await authenticate(mode, username.trim(), password, invite);
+    if (code) {
+      const key = `err.${code}`;
+      setError(translate(lang, key) === key ? translate(lang, 'err.generic') : translate(lang, key));
+    }
+  };
+  return (
+    <main className="home">
+      <div className="home-top"><LangButton /></div>
+      <h1>{t('app.title')}</h1>
+      <p className="tag">{t('app.tagline')}</p>
+      <form className="auth-form" onSubmit={submit}>
+        <label className="field">
+          {t('auth.username')}
+          <input value={username} maxLength={16} autoComplete="username" autoCapitalize="none" spellCheck={false} onChange={(e) => setUsername(e.target.value)} />
+        </label>
+        <label className="field">
+          {t('auth.password')}
+          <input
+            type="password"
+            value={password}
+            maxLength={128}
+            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </label>
+        {mode === 'register' && <p className="hint">{t('auth.passwordHint')}</p>}
+        {mode === 'register' && signup === 'invite' && (
+          <label className="field">
+            {t('auth.invite')}
+            <input value={invite} maxLength={20} autoCapitalize="characters" autoComplete="off" spellCheck={false} onChange={(e) => setInvite(e.target.value.toUpperCase())} />
+          </label>
+        )}
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button className="btn primary" type="submit" disabled={!ready || busy}>
+          {mode === 'login' ? t('auth.login') : t('auth.register')}
+        </button>
+      </form>
+      {canRegister && (
+        <button className="btn ghost" type="button" onClick={() => { setError(''); setMode(mode === 'login' ? 'register' : 'login'); }}>
+          {mode === 'login' ? t('auth.toRegister') : t('auth.toLogin')}
+        </button>
+      )}
+    </main>
+  );
+}
+
 function Home() {
   const t = useT();
+  const user = useStore((s) => s.user);
   const preset = new URLSearchParams(location.search).get('room')?.toUpperCase().slice(0, 4) ?? '';
-  const [name, setName] = useState(savedName());
+  const [typedName, setName] = useState(savedName());
+  const name = user ? user.username : typedName;
   const [code, setCode] = useState(preset);
   const ok = name.trim().length > 0;
   return (
@@ -49,10 +128,17 @@ function Home() {
       <div className="home-top"><LangButton /></div>
       <h1>{t('app.title')}</h1>
       <p className="tag">{t('app.tagline')}</p>
-      <label className="field">
-        {t('home.name')}
-        <input value={name} maxLength={16} onChange={(e) => setName(e.target.value)} autoComplete="nickname" />
-      </label>
+      {user ? (
+        <p className="signed-in">
+          {t('auth.signedInAs', { name: user.username })}{' '}
+          <button className="link-btn" type="button" onClick={() => void logout()}>{t('auth.logout')}</button>
+        </p>
+      ) : (
+        <label className="field">
+          {t('home.name')}
+          <input value={name} maxLength={16} onChange={(e) => setName(e.target.value)} autoComplete="nickname" />
+        </label>
+      )}
       {!preset && (
         <>
           <button className="btn primary" disabled={!ok} onClick={() => createRoom(name.trim())}>

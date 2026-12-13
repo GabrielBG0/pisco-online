@@ -4,6 +4,7 @@ import type { ClientAction, PlayerView, Settings, SlotRef, GameEvent } from './t
 export type HostCmd = 'skipTurn' | 'forceNext' | 'endGame' | 'playAgain' | 'lobby';
 
 export type ClientMsg =
+  | { type: 'auth'; token: string }
   | { type: 'createRoom'; name: string }
   | { type: 'joinRoom'; code: string; name: string }
   | { type: 'rejoin'; token: string }
@@ -22,6 +23,7 @@ export interface RoomPlayerInfo {
 }
 
 export type ServerMsg =
+  | { type: 'authed'; username: string }
   | { type: 'hello'; token: string; playerId: string }
   | { type: 'room'; code: string; players: RoomPlayerInfo[]; settings: Settings; hostId: string; started: boolean }
   | { type: 'view'; view: PlayerView }
@@ -150,6 +152,8 @@ export function parseClientMsg(x: unknown): ClientMsg | null {
       const code = cleanCode(x.code);
       return name && code ? { type: 'joinRoom', code, name } : null;
     }
+    case 'auth':
+      return isStr(x.token, 128) ? { type: 'auth', token: x.token } : null;
     case 'rejoin':
       return isStr(x.token, 128) ? { type: 'rejoin', token: x.token } : null;
     case 'setSettings':

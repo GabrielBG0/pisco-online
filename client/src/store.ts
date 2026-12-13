@@ -34,6 +34,12 @@ export interface Store {
   toast: string | null;
   lang: Lang;
   sound: boolean;
+  /** null until /api/config answers; false when the server runs without login. */
+  authRequired: boolean | null;
+  signup: 'invite' | 'open' | 'closed';
+  /** Logged in account, or null. */
+  user: { username: string; token: string } | null;
+  authBusy: boolean;
 }
 
 const lsGet = (k: string) => {
@@ -64,6 +70,10 @@ let state: Store = {
   toast: null,
   lang: detectLang(),
   sound: lsGet('pisco.sound') === '1',
+  authRequired: null,
+  signup: 'invite',
+  user: null,
+  authBusy: false,
 };
 const listeners = new Set<() => void>();
 export const getState = () => state;
@@ -111,8 +121,68 @@ let pending: ClientMsg | null = null;
 let lastMsgAt = Date.now();
 let started = false;
 
+/** Server origin. Empty means same origin (served by the Pisco server itself); set VITE_SERVER_URL when the client is hosted elsewhere. */
+const SERVER = ((import.meta.env.VITE_SERVER_URL as string | undefined) ?? '').replace(/\/$/, '');
+
 function url() {
+  if (SERVER) return `${SERVER.replace(/^http/, 'ws')}/ws`;
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+}
+
+// ------------------------------------------------------------------ accounts
+
+async function api(path: string, init?: { body?: unknown; token?: string }): Promise<{ status: number; data: Record<string, unknown> }> {
+  try {
+    const res = await fetch(SERVER + path, {
+      method: init?.body ? 'POST' : 'GET',
+      headers: {
+        ...(init?.body ? { 'content-type': 'application/json' } : {}),
+        ...(init?.token ? { authorization: `Bearer ${init.token}` } : {}),
+      },
+      body: init?.body ? JSON.stringify(init.body) : undefined,
+    });
+    return { status: res.status, data: (await res.json().catch(() => ({}))) as Record<string, unknown> };
+  } catch {
+    return { status: 0, data: { error: 'NETWORK' } };
+  }
+}
+
+function saveSession(user: Store['user']) {
+  lsSet('pisco.session', user ? JSON.stringify(user) : null);
+  set({ user });
+}
+
+function loadSession(): Store['user'] {
+  try {
+    const v = JSON.parse(lsGet('pisco.session') ?? 'null') as { username?: unknown; token?: unknown } | null;
+    return v && typeof v.username === 'string' && typeof v.token === 'string' ? { username: v.username, token: v.token } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Logs in or registers. Returns an error code, or null on success. */
+export async function authenticate(mode: 'login' | 'register', username: string, password: string, invite: string): Promise<string | null> {
+  set({ authBusy: true });
+  const { status, data } = await api(`/api/${mode}`, { body: { username, password, invite } });
+  set({ authBusy: false });
+  if (status === 200 || status === 201) {
+    saveSession({ username: String(data.username), token: String(data.token) });
+    open();
+    return null;
+  }
+  return typeof data.error === 'string' ? data.error : 'generic';
+}
+
+export async function logout() {
+  const token = state.user?.token;
+  if (token) void api('/api/logout', { body: {}, token });
+  saveSession(null);
+  resetRoom();
+  const sock = ws;
+  ws = null;
+  sock?.close();
+  set({ status: 'connecting', everOpen: false });
 }
 
 function resetRoom() {
@@ -120,10 +190,22 @@ function resetRoom() {
   set({ ...blankRoom, players: [] });
 }
 
-export function connect() {
+export async function connect() {
   if (started) return;
   started = true;
-  open();
+  const cfg = await api('/api/config');
+  const authRequired = cfg.data.authRequired === true;
+  set({ authRequired, signup: (cfg.data.signup as Store['signup']) ?? 'invite' });
+  if (authRequired) {
+    const saved = loadSession();
+    if (saved) {
+      const me = await api('/api/me', { token: saved.token });
+      if (me.status === 200) set({ user: saved });
+      else if (me.status === 401) saveSession(null);
+      else set({ user: saved }); // server unreachable: keep the session, the socket will retry
+    }
+  }
+  if (!authRequired || state.user) open();
   setInterval(() => {
     if (ws?.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'ping' }));
@@ -139,22 +221,33 @@ export function connect() {
   });
 }
 
+/** Set once the server accepted our session on this socket; game messages wait for it. */
+let socketReady = false;
+
+function onReady(sock: WebSocket) {
+  socketReady = true;
+  set({ status: 'open', everOpen: true });
+  const token = lsGet('pisco.token');
+  if (pending) {
+    sock.send(JSON.stringify(pending));
+    pending = null;
+  } else if (token) {
+    sock.send(JSON.stringify({ type: 'rejoin', token }));
+  }
+}
+
 function open() {
+  if (state.authRequired && !state.user) return;
   if (ws && ws.readyState <= 1) return;
   set({ status: state.everOpen ? 'reconnecting' : 'connecting' });
   const sock = new WebSocket(url());
   ws = sock;
+  socketReady = false;
   sock.onopen = () => {
     backoff = 500;
     lastMsgAt = Date.now();
-    set({ status: 'open', everOpen: true });
-    const token = lsGet('pisco.token');
-    if (pending) {
-      sock.send(JSON.stringify(pending));
-      pending = null;
-    } else if (token) {
-      sock.send(JSON.stringify({ type: 'rejoin', token }));
-    }
+    if (state.authRequired && state.user) sock.send(JSON.stringify({ type: 'auth', token: state.user.token }));
+    else onReady(sock);
   };
   sock.onmessage = (e) => {
     lastMsgAt = Date.now();
@@ -168,6 +261,7 @@ function open() {
   };
   sock.onclose = () => {
     if (ws !== sock) return;
+    if (state.authRequired && !state.user) return; // logged out, nothing to reconnect
     set({ status: 'reconnecting' });
     const wait = backoff;
     backoff = Math.min(5000, backoff * 2);
@@ -180,6 +274,9 @@ let peekTimer: ReturnType<typeof setTimeout> | undefined;
 
 function onMessage(m: ServerMsg) {
   switch (m.type) {
+    case 'authed':
+      if (ws) onReady(ws);
+      break;
     case 'hello':
       lsSet('pisco.token', m.token);
       set({ playerId: m.playerId });
@@ -208,6 +305,12 @@ function onMessage(m: ServerMsg) {
       }
       break;
     case 'error':
+      if (m.code === 'UNAUTHENTICATED') {
+        saveSession(null);
+        resetRoom();
+        toast(m.code);
+        break;
+      }
       if (m.code === 'BAD_TOKEN' || m.code === 'KICKED' || m.code === 'NOT_IN_ROOM') {
         resetRoom();
         if (m.code === 'KICKED') toast(m.code);
@@ -221,19 +324,19 @@ function onMessage(m: ServerMsg) {
 }
 
 function send(m: ClientMsg) {
-  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+  if (ws?.readyState === WebSocket.OPEN && socketReady) ws.send(JSON.stringify(m));
 }
 
 export function createRoom(name: string) {
   lsSet('pisco.name', name);
   const m: ClientMsg = { type: 'createRoom', name };
-  if (ws?.readyState === WebSocket.OPEN) send(m);
+  if (ws?.readyState === WebSocket.OPEN && socketReady) send(m);
   else pending = m;
 }
 export function joinRoom(code: string, name: string) {
   lsSet('pisco.name', name);
   const m: ClientMsg = { type: 'joinRoom', code, name };
-  if (ws?.readyState === WebSocket.OPEN) send(m);
+  if (ws?.readyState === WebSocket.OPEN && socketReady) send(m);
   else pending = m;
 }
 export const sendAction = (action: Extract<ClientMsg, { type: 'action' }>['action']) => send({ type: 'action', action });

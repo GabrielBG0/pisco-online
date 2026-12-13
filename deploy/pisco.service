@@ -1,0 +1,25 @@
+[Unit]
+Description=Pisco card game server
+After=network.target
+
+[Service]
+User=opc
+WorkingDirectory=/home/opc/pisco-online
+ExecStart=/usr/bin/node dist/server/index.js
+Restart=on-failure
+RestartSec=3
+# Config lives in /etc/pisco.env (chmod 600), see deploy/pisco.env.example
+EnvironmentFile=/etc/pisco.env
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/opc/pisco-online/data
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target

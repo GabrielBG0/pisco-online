@@ -21,6 +21,8 @@ interface RoomPlayer {
   name: string;
   token: string;
   conn: Conn | null;
+  /** Account that owns this seat (only when login is enabled). */
+  userId?: number;
 }
 
 interface Conn {
@@ -30,6 +32,7 @@ interface Conn {
   lastSeen: number;
   tokens: number;
   tokenAt: number;
+  user: { id: number; username: string } | null;
 }
 
 interface Room {
@@ -51,7 +54,13 @@ export interface HubOptions {
   now?: () => number;
   /** Minimum peekSeconds allowed (tests may lower it). */
   log?: (msg: string) => void;
+  /** When set, every socket must send an auth message with a valid session token before anything else. */
+  authenticate?: (token: string) => { id: number; username: string } | null;
 }
+
+/** Sockets that do not authenticate within this time are closed. */
+export const AUTH_TIMEOUT_MS = 8000;
+const MAX_ROOMS_PER_USER = 3;
 
 export class Hub {
   rooms = new Map<string, Room>();
@@ -77,7 +86,7 @@ export class Hub {
   // ---------------------------------------------------------------- sockets
 
   attach(ws: WebSocket) {
-    const conn: Conn = { ws, roomCode: null, playerId: null, lastSeen: this.now(), tokens: RATE_BURST, tokenAt: this.now() };
+    const conn: Conn = { ws, roomCode: null, playerId: null, lastSeen: this.now(), tokens: RATE_BURST, tokenAt: this.now(), user: null };
     this.conns.add(conn);
     ws.on('pong', () => (conn.lastSeen = this.now()));
     ws.on('message', (data, isBinary) => {
@@ -104,7 +113,16 @@ export class Hub {
         this.sendTo(conn, { type: 'error', code: 'SERVER_ERROR', message: 'Something went wrong' });
       }
     });
-    ws.on('close', () => this.detach(conn));
+    const authTimer = this.opts.authenticate
+      ? setTimeout(() => {
+          if (!conn.user) ws.close(4401, 'auth timeout');
+        }, AUTH_TIMEOUT_MS)
+      : null;
+    authTimer?.unref();
+    ws.on('close', () => {
+      if (authTimer) clearTimeout(authTimer);
+      this.detach(conn);
+    });
     ws.on('error', () => this.detach(conn));
   }
 
@@ -167,13 +185,18 @@ export class Hub {
   }
 
   private handle(conn: Conn, msg: ClientMsg) {
+    if (msg.type === 'auth') return this.authenticate(conn, msg.token);
+    if (this.opts.authenticate && !conn.user && msg.type !== 'ping') {
+      this.err(conn, 'UNAUTHENTICATED', 'Log in first');
+      return conn.ws.close(4401, 'unauthenticated');
+    }
     switch (msg.type) {
       case 'ping':
         return this.sendTo(conn, { type: 'pong' });
       case 'createRoom':
-        return this.createRoom(conn, msg.name);
+        return this.createRoom(conn, conn.user?.username ?? msg.name);
       case 'joinRoom':
-        return this.joinRoom(conn, msg.code, msg.name);
+        return this.joinRoom(conn, msg.code, conn.user?.username ?? msg.name);
       case 'rejoin':
         return this.rejoin(conn, msg.token);
     }
@@ -208,6 +231,17 @@ export class Hub {
     }
   }
 
+  private authenticate(conn: Conn, token: string) {
+    if (!this.opts.authenticate) return this.sendTo(conn, { type: 'authed', username: '' });
+    const user = this.opts.authenticate(token);
+    if (!user) {
+      this.err(conn, 'UNAUTHENTICATED', 'Session expired, log in again');
+      return conn.ws.close(4401, 'bad token');
+    }
+    conn.user = user;
+    this.sendTo(conn, { type: 'authed', username: user.username });
+  }
+
   private newCode(): string {
     for (let i = 0; i < 200; i++) {
       let code = '';
@@ -224,7 +258,7 @@ export class Hub {
   private addPlayer(room: Room, name: string, conn: Conn): RoomPlayer {
     let unique = name;
     for (let i = 2; room.players.some((p) => p.name.toLowerCase() === unique.toLowerCase()); i++) unique = `${name.slice(0, 13)} ${i}`;
-    const p: RoomPlayer = { id: randomBytes(6).toString('hex'), name: unique, token: this.newToken(), conn };
+    const p: RoomPlayer = { id: randomBytes(6).toString('hex'), name: unique, token: this.newToken(), conn, userId: conn.user?.id };
     room.players.push(p);
     this.tokens.set(p.token, { code: room.code, playerId: p.id });
     this.bind(conn, room, p);
@@ -247,6 +281,11 @@ export class Hub {
   private createRoom(conn: Conn, name: string) {
     this.unbind(conn);
     if (this.rooms.size > 5000) return this.err(conn, 'BUSY', 'Server is full');
+    if (conn.user) {
+      const uid = conn.user.id;
+      const hosted = [...this.rooms.values()].filter((r) => r.players.find((p) => p.id === r.hostId)?.userId === uid).length;
+      if (hosted >= MAX_ROOMS_PER_USER) return this.err(conn, 'TOO_MANY_ROOMS', 'Too many rooms');
+    }
     const code = this.newCode();
     const room: Room = {
       code,
@@ -269,6 +308,12 @@ export class Hub {
   private joinRoom(conn: Conn, code: string, name: string) {
     const room = this.rooms.get(code);
     if (!room) return this.err(conn, 'ROOM_NOT_FOUND', 'Room not found');
+    // The same account re-entering a room takes over its own seat instead of adding a second one.
+    const own = conn.user && room.players.find((p) => p.userId === conn.user!.id);
+    if (own) {
+      if (conn.roomCode !== room.code) this.unbind(conn);
+      return this.rejoin(conn, own.token);
+    }
     if (room.game) return this.err(conn, 'GAME_STARTED', 'The game already started');
     if (room.players.length >= room.settings.maxPlayers) return this.err(conn, 'ROOM_FULL', 'Room is full');
     this.unbind(conn);
@@ -282,7 +327,7 @@ export class Hub {
     const ref = this.tokens.get(token);
     const room = ref && this.rooms.get(ref.code);
     const p = room?.players.find((x) => x.id === ref?.playerId);
-    if (!room || !p) return this.err(conn, 'BAD_TOKEN', 'Session expired');
+    if (!room || !p || (conn.user && p.userId !== conn.user.id)) return this.err(conn, 'BAD_TOKEN', 'Session expired');
     room.lastActive = this.now();
     this.bind(conn, room, p);
     this.sendTo(conn, { type: 'hello', token: p.token, playerId: p.id });
