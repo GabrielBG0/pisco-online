@@ -4,7 +4,9 @@ import path from 'node:path';
 import { ALL_KEYS, DICTS } from '../client/src/i18n';
 
 const dir = path.resolve(__dirname, '../client/src');
-const files = fs.readdirSync(dir).filter((f) => /\.(tsx?|css)$/.test(f));
+const walk = (d: string): string[] =>
+  fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+const files = walk(dir).filter((f) => /\.(tsx?|css)$/.test(f));
 
 describe('i18n and copy', () => {
   it('pt-BR has every English key and vice versa', () => {
@@ -13,13 +15,16 @@ describe('i18n and copy', () => {
   });
   it('every t("key") used in the client exists', () => {
     const used = new Set<string>();
-    for (const f of files.filter((x) => x.endsWith('.tsx'))) {
-      const src = fs.readFileSync(path.join(dir, f), 'utf8');
-      for (const m of src.matchAll(/\bt\('([a-zA-Z.]+)'/g)) used.add(m[1]!);
+    for (const f of files.filter((x) => x.endsWith('.tsx') || x.endsWith('.ts'))) {
+      const src = fs.readFileSync(f, 'utf8');
+      for (const m of src.matchAll(/\bt\('([a-zA-Z0-9_.-]+)'/g)) used.add(m[1]!);
+      // Keys passed around as values, such as { key: 'tag.next' }.
+      for (const m of src.matchAll(/'((?:tag|toast|err|lang|power|suit|log|ins|p|btn|pile|cap|menu|confirm|scores|final|show|hint|aria|you)\.[a-zA-Z0-9_.-]+)'/g)) used.add(m[1]!);
     }
+    expect(used.size).toBeGreaterThan(50);
     for (const k of used) expect(DICTS.en[k], `missing key ${k}`).toBeTruthy();
     // dynamic keys
-    for (const k of ['ins.lookQ', 'ins.lookJ', 'ins.lookK']) expect(DICTS.en[k]).toBeTruthy();
+    for (const k of ['power.Q', 'power.J', 'power.K', 'suit.S', 'suit.H', 'suit.D', 'suit.C']) expect(DICTS.en[k]).toBeTruthy();
   });
   it('log codes emitted by the engine all have a message', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../shared/engine.ts'), 'utf8');

@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
-import { authenticate, connect, createInvite, createRoom, joinRoom, kick, leaveRoom, listInvites, logout, revokeInvite, savedName, setSettings, startGame, useStore, setLang, type InviteInfo } from './store';
+import { authenticate, connect, createInvite, createRoom, joinRoom, kick, leaveRoom, listInvites, logout, revokeInvite, savedName, setSettings, startGame, useStore, type InviteInfo } from './store';
 import { translate } from './i18n';
 import { useT } from './useT';
-import { Table } from './Table';
+import { Table } from './table/Table';
+import { LanguageSheet } from './table/Sheets';
+import { Toast } from './components/Toast';
+import { GlobeIcon } from './components/Icons';
 import { LIMITS } from '@shared/constants';
 import type { Settings } from '@shared/types';
 
@@ -14,7 +17,6 @@ export function App() {
   const started = useStore((s) => s.started);
   const view = useStore((s) => s.view);
   const status = useStore((s) => s.status);
-  const toastMsg = useStore((s) => s.toast);
   const authRequired = useStore((s) => s.authRequired);
   const user = useStore((s) => s.user);
   const t = useT();
@@ -24,7 +26,7 @@ export function App() {
   if (authRequired && !user) {
     return (
       <div className="app">
-        {toastMsg && <div className="toast" role="alert">{toastMsg}</div>}
+        <Toast />
         <Login />
       </div>
     );
@@ -32,23 +34,26 @@ export function App() {
   return (
     <div className="app">
       {status !== 'open' && (
-        <div className="banner net" role="status">
+        <div className="banner-net" role="status">
           {status === 'connecting' ? t('net.connecting') : t('net.reconnecting')}
         </div>
       )}
-      {toastMsg && <div className="toast" role="alert">{toastMsg}</div>}
+      {!(code && started && view) && <Toast />}
       {!code ? <Home /> : started && view ? <Table /> : <Lobby />}
     </div>
   );
 }
 
 function LangButton() {
-  const lang = useStore((s) => s.lang);
   const t = useT();
+  const [open, setOpen] = useState(false);
   return (
-    <button className="icon-btn" onClick={() => setLang(lang === 'en' ? 'pt-BR' : 'en')} aria-label="Language">
-      {t('lang.switch')}
-    </button>
+    <>
+      <button type="button" className="btn-icon quiet" onClick={() => setOpen(true)} aria-label={t('menu.language')}>
+        <GlobeIcon />
+      </button>
+      {open && <LanguageSheet onClose={() => setOpen(false)} />}
+    </>
   );
 }
 
@@ -107,7 +112,7 @@ function Login() {
         </button>
       </form>
       {canRegister && (
-        <button className="btn ghost" type="button" onClick={() => { setError(''); setMode(mode === 'login' ? 'register' : 'login'); }}>
+        <button className="btn secondary" type="button" onClick={() => { setError(''); setMode(mode === 'login' ? 'register' : 'login'); }}>
           {mode === 'login' ? t('auth.toRegister') : t('auth.toLogin')}
         </button>
       )}
@@ -185,8 +190,8 @@ function AdminPanel() {
         </>
       )}
       {error && <p className="form-error" role="alert">{error}</p>}
-      <button className="btn ghost" type="button" disabled={busy} onClick={create}>{t('admin.createInvite')}</button>
-      <button className="btn ghost" type="button" aria-expanded={open} onClick={toggle}>{open ? t('admin.hide') : t('admin.manage')}</button>
+      <button className="btn secondary" type="button" disabled={busy} onClick={create}>{t('admin.createInvite')}</button>
+      <button className="btn secondary" type="button" aria-expanded={open} onClick={toggle}>{open ? t('admin.hide') : t('admin.manage')}</button>
       {open && invites && (invites.length === 0 ? (
         <p className="hint">{t('admin.none')}</p>
       ) : (
@@ -262,7 +267,7 @@ function Home() {
         {t('home.join')}
       </button>
       {preset && (
-        <button className="btn ghost" onClick={() => { history.replaceState(null, '', '/'); location.reload(); }}>
+        <button className="btn secondary" onClick={() => { history.replaceState(null, '', '/'); location.reload(); }}>
           {t('home.create')}
         </button>
       )}
@@ -315,7 +320,7 @@ function Lobby() {
           {s.players.length < 2 ? t('lobby.needTwo') : t('lobby.start')}
         </button>
       )}
-      <button className="btn ghost" onClick={leaveRoom}>{t('lobby.leave')}</button>
+      <button className="btn secondary" onClick={leaveRoom}>{t('lobby.leave')}</button>
     </main>
   );
 }

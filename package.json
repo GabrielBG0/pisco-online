@@ -22,6 +22,11 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@fontsource/figtree": "^5.3.1",
+    "@fontsource/fraunces": "^5.3.2",
+    "@fontsource/noto-sans-jp": "^5.3.2",
+    "@fontsource/noto-serif-jp": "^5.3.2",
+    "@fontsource/source-serif-4": "^5.3.2",
     "@types/node": "^22.0.0",
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.0",

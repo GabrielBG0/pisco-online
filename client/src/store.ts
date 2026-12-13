@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from 'react';
-import type { Card, PlayerView, Settings, SlotRef } from '@shared/types';
+import type { Card, PlayerView, RoundResult, Settings, SlotRef } from '@shared/types';
 import type { ClientMsg, HostCmd, RoomPlayerInfo, ServerMsg } from '@shared/protocol';
 import { DEFAULT_SETTINGS } from '@shared/constants';
 import { detectLang, translate, type Lang } from './i18n';
 import { feedback } from './feedback';
+import { changedSlots, newEntries, SWAP_CODES, toastsFor, type ToastMsg } from './table/derive';
 
 export interface PeekState {
   refs: SlotRef[];
@@ -16,6 +17,15 @@ export interface Flash {
   ref: SlotRef;
   ok: boolean;
   until: number;
+  /** Who jumped. */
+  actor: string;
+}
+/** How long a changed slot keeps its outline. */
+export const CHANGED_MS = 4000;
+export interface Changed {
+  until: number;
+  /** Changed by a swap (as opposed to a jump or a give). */
+  swap: boolean;
 }
 export interface Store {
   status: 'connecting' | 'open' | 'reconnecting';
@@ -31,7 +41,11 @@ export interface Store {
   offsetMs: number;
   peek: PeekState | null;
   flash: Flash | null;
-  toast: string | null;
+  toast: (ToastMsg & { id: number }) | null;
+  /** Slots that changed recently, keyed "playerId:slot". */
+  changed: Record<string, Changed>;
+  /** Last round result seen in this game, for the "+N" in the scores sheet. */
+  lastRound: RoundResult | null;
   lang: Lang;
   sound: boolean;
   /** null until /api/config answers; false when the server runs without login. */
@@ -58,13 +72,14 @@ const lsSet = (k: string, v: string | null) => {
   }
 };
 
-const blankRoom = { playerId: '', code: '', hostId: '', players: [], started: false, view: null, peek: null, flash: null } as const;
+const blankRoom = { playerId: '', code: '', hostId: '', players: [], started: false, view: null, peek: null, flash: null, changed: {}, lastRound: null } as const;
 
 let state: Store = {
   status: 'connecting',
   everOpen: false,
   ...blankRoom,
   players: [],
+  changed: {},
   settings: DEFAULT_SETTINGS,
   offsetMs: 0,
   toast: null,
@@ -75,6 +90,7 @@ let state: Store = {
   user: null,
   authBusy: false,
 };
+if (typeof document !== 'undefined') document.documentElement.lang = state.lang;
 const listeners = new Set<() => void>();
 export const getState = () => state;
 function set(patch: Partial<Store>) {
@@ -105,13 +121,18 @@ export function setSound(on: boolean) {
 export const savedName = () => lsGet('pisco.name') ?? '';
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
-function toast(code: string) {
-  const key = `err.${code}`;
-  const msg = translate(state.lang, key) === key ? translate(state.lang, 'err.generic') : translate(state.lang, key);
-  set({ toast: msg });
+let toastId = 0;
+/** Shows a message over the header for 3 seconds. */
+export function showToast(msg: ToastMsg) {
+  set({ toast: { ...msg, id: ++toastId } });
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => set({ toast: null }), 3000);
 }
+function toast(code: string) {
+  const key = `err.${code}`;
+  showToast({ kind: 'cost', key: translate(state.lang, key) === key ? 'err.generic' : key });
+}
+export const dismissToast = () => set({ toast: null });
 
 // ------------------------------------------------------------------ socket
 
@@ -222,6 +243,14 @@ function resetRoom() {
   set({ ...blankRoom, players: [] });
 }
 
+/** Dev only: puts the store in a given state and keeps the socket closed (screenshot fixtures). */
+export const devLoad = import.meta.env.DEV
+  ? (patch: Partial<Store>) => {
+      started = true;
+      set(patch);
+    }
+  : undefined;
+
 export async function connect() {
   if (started) return;
   started = true;
@@ -318,8 +347,21 @@ function onMessage(m: ServerMsg) {
       break;
     case 'view': {
       const prev = state.view;
-      set({ view: m.view, offsetMs: m.view.serverNowMs - Date.now() });
-      if (prev && prev.round !== m.view.round) set({ peek: null });
+      const next = m.view;
+      const now = Date.now();
+      // Derived feedback: changed slots, messages about my cards, last round memory.
+      const changedKeys = changedSlots(prev, next);
+      const fresh = prev && prev.round === next.round ? newEntries(next.log, prev.log[prev.log.length - 1]?.seq ?? 0) : [];
+      const swap = fresh.some((e) => SWAP_CODES.has(e.code));
+      const changed: Record<string, Changed> = {};
+      if (!prev || prev.round === next.round) for (const [k, v] of Object.entries(state.changed)) if (v.until > now) changed[k] = v;
+      for (const k of changedKeys) changed[k] = { until: now + CHANGED_MS, swap };
+      // A new game starts at round 1 again: forget the previous game's last round.
+      const newGame = !prev || next.round < prev.round || (prev.phase === 'GAME_END' && next.phase !== 'GAME_END');
+      const lastRound = next.lastRound ?? (newGame ? null : state.lastRound);
+      set({ view: next, offsetMs: next.serverNowMs - now, changed, lastRound });
+      if (prev && prev.round !== next.round) set({ peek: null });
+      for (const tm of toastsFor(fresh, next.you, changedKeys)) showToast(tm);
       break;
     }
     case 'peek':
@@ -331,7 +373,7 @@ function onMessage(m: ServerMsg) {
     case 'event':
       if (m.event.type === 'turn' && m.event.playerId === state.playerId) feedback('turn');
       if (m.event.type === 'jumpResult') {
-        set({ flash: { ref: m.event.target, ok: m.event.ok, until: Date.now() + 900 } });
+        set({ flash: { ref: m.event.target, ok: m.event.ok, until: Date.now() + (m.event.ok ? 1500 : 3000), actor: m.event.actor } });
         if (m.event.actor === state.playerId) feedback(m.event.ok ? 'jumpOk' : 'jumpBad');
         else feedback(m.event.ok ? 'tick' : 'tick');
       }
