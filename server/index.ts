@@ -38,8 +38,14 @@ const app = await startApp({
 
 console.log(`\nPisco is running. Login: ${authOn ? `required (signup: ${signup})` : 'OFF (anyone who can reach this port can play)'}`);
 console.log(`  Local:   http://localhost:${app.port}`);
-for (const list of Object.values(os.networkInterfaces())) {
-  for (const i of list ?? []) if (i.family === 'IPv4' && !i.internal) console.log(`  Network: http://${i.address}:${app.port}  (same Wi-Fi)`);
+if (host !== '127.0.0.1' && host !== 'localhost') {
+  try {
+    for (const list of Object.values(os.networkInterfaces())) {
+      for (const i of list ?? []) if (i.family === 'IPv4' && !i.internal) console.log(`  Network: http://${i.address}:${app.port}  (same Wi-Fi)`);
+    }
+  } catch {
+    /* interface listing can be blocked by a sandbox; it is only a convenience */
+  }
 }
 if (authOn && signup === 'invite') console.log(`\nCreate an invite with:  npm run invite`);
 console.log('');
