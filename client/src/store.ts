@@ -185,6 +185,8 @@ export async function createInvite(): Promise<{ invite?: string; error?: string 
 export interface InviteInfo {
   id: number;
   hint: string;
+  /** Full code, only while the invite is available (null for older invites). */
+  code: string | null;
   createdAt: number;
   status: 'available' | 'used' | 'revoked';
   usedBy: string | null;

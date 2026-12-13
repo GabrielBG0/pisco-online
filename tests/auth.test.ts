@@ -89,20 +89,27 @@ describe('auth', () => {
     const { token } = (await (await post('/api/login', { username: 'alice', password: PW })).json()) as { token: string };
     const headers = { authorization: `Bearer ${token}` };
     const list = async () =>
-      ((await (await fetch(base + '/api/admin/invites', { headers })).json()) as { invites: { id: number; hint: string; status: string; usedBy: string | null }[] }).invites;
+      ((await (await fetch(base + '/api/admin/invites', { headers })).json()) as { invites: { id: number; hint: string; code: string | null; status: string; usedBy: string | null }[] }).invites;
+    const storedCodes = () =>
+      (auth as unknown as { db: { prepare: (s: string) => { all: () => { code: string | null }[] } } }).db
+        .prepare('SELECT code FROM invites')
+        .all()
+        .map((r) => r.code);
 
     const used = auth.createInvite();
     await post('/api/register', { username: 'frank', password: PW, invite: used });
     const spare = auth.createInvite();
     const find = async (code: string) => (await list()).find((i) => i.hint === code.slice(0, 4))!;
 
-    expect(await find(used)).toMatchObject({ status: 'used', usedBy: 'frank' });
-    expect(await find(spare)).toMatchObject({ status: 'available', usedBy: null });
-    expect(JSON.stringify(await list())).not.toContain(spare.replace(/-/g, ''));
+    // Available invites carry the full code so admins can copy it; used ones drop it, in the API and in the database.
+    expect(await find(used)).toMatchObject({ status: 'used', usedBy: 'frank', code: null });
+    expect(await find(spare)).toMatchObject({ status: 'available', usedBy: null, code: spare });
+    expect(storedCodes()).not.toContain(used);
 
     const { id } = await find(spare);
     expect((await post('/api/admin/invites/revoke', { id }, headers)).status).toBe(200);
-    expect((await find(spare)).status).toBe('revoked');
+    expect(await find(spare)).toMatchObject({ status: 'revoked', code: null });
+    expect(storedCodes()).not.toContain(spare);
     expect(await auth.register('grace', PW, spare)).toEqual({ ok: false, code: 'BAD_INVITE' });
     expect((await post('/api/admin/invites/revoke', { id }, headers)).status).toBe(409);
     expect((await post('/api/admin/invites/revoke', { id: (await find(used)).id }, headers)).status).toBe(409);

@@ -36,6 +36,8 @@ export interface InviteInfo {
   id: number;
   /** First characters of the code, to tell invites apart. Empty for invites made before this was stored. */
   hint: string;
+  /** Full code while the invite is still available; null once used or revoked, and for invites made before codes were kept. */
+  code: string | null;
   createdAt: number;
   status: 'available' | 'used' | 'revoked';
   usedBy: string | null;
@@ -125,6 +127,7 @@ export class AuthService {
     const inviteColumns = this.db.prepare('PRAGMA table_info(invites)').all() as { name: string }[];
     if (!inviteColumns.some((c) => c.name === 'hint')) this.db.exec("ALTER TABLE invites ADD COLUMN hint TEXT NOT NULL DEFAULT ''");
     if (!inviteColumns.some((c) => c.name === 'revoked_at')) this.db.exec('ALTER TABLE invites ADD COLUMN revoked_at INTEGER');
+    if (!inviteColumns.some((c) => c.name === 'code')) this.db.exec('ALTER TABLE invites ADD COLUMN code TEXT');
     this.dummyHash = hashPassword(randomBytes(12).toString('hex'));
     this.purgeExpired();
   }
@@ -137,35 +140,43 @@ export class AuthService {
     this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(this.now());
   }
 
-  /** Creates a single use invite code and returns it in clear (only its hash and first 4 characters are stored). */
+  /**
+   * Creates a single use invite code and returns it. The code is also kept in clear while unused so admins can copy it
+   * from the invite list; it is cleared as soon as the invite is used or revoked, leaving only the hash.
+   */
   createInvite(): string {
     let raw = '';
     for (let i = 0; i < 12; i++) raw += INVITE_ALPHABET[randomInt(INVITE_ALPHABET.length)];
-    this.db.prepare('INSERT INTO invites (code_hash, created_at, hint) VALUES (?, ?, ?)').run(sha256(raw), this.now(), raw.slice(0, 4));
-    return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8)}`;
+    const code = `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8)}`;
+    this.db.prepare('INSERT INTO invites (code_hash, created_at, hint, code) VALUES (?, ?, ?, ?)').run(sha256(raw), this.now(), raw.slice(0, 4), code);
+    return code;
   }
 
   /** Newest first. */
   listInvites(limit = 200): InviteInfo[] {
     const rows = this.db
       .prepare(
-        `SELECT i.rowid AS id, i.hint, i.created_at, i.used_at, i.used_by, i.revoked_at, u.username
+        `SELECT i.rowid AS id, i.hint, i.code, i.created_at, i.used_at, i.used_by, i.revoked_at, u.username
          FROM invites i LEFT JOIN users u ON u.id = i.used_by ORDER BY i.created_at DESC, i.rowid DESC LIMIT ?`,
       )
-      .all(limit) as { id: number; hint: string; created_at: number; used_at: number | null; used_by: number | null; revoked_at: number | null; username: string | null }[];
-    return rows.map((r) => ({
-      id: r.id,
-      hint: r.hint,
-      createdAt: r.created_at,
-      status: r.used_by !== null ? 'used' : r.revoked_at !== null ? 'revoked' : 'available',
-      usedBy: r.username,
-      usedAt: r.used_at,
-    }));
+      .all(limit) as { id: number; hint: string; code: string | null; created_at: number; used_at: number | null; used_by: number | null; revoked_at: number | null; username: string | null }[];
+    return rows.map((r) => {
+      const status = r.used_by !== null ? 'used' : r.revoked_at !== null ? 'revoked' : 'available';
+      return {
+        id: r.id,
+        hint: r.hint,
+        code: status === 'available' ? r.code : null,
+        createdAt: r.created_at,
+        status,
+        usedBy: r.username,
+        usedAt: r.used_at,
+      };
+    });
   }
 
   /** Disables an unused invite. Returns false when it does not exist, was used or was already revoked. */
   revokeInvite(id: number): boolean {
-    const res = this.db.prepare('UPDATE invites SET revoked_at = ? WHERE rowid = ? AND used_by IS NULL AND revoked_at IS NULL').run(this.now(), id);
+    const res = this.db.prepare('UPDATE invites SET revoked_at = ?, code = NULL WHERE rowid = ? AND used_by IS NULL AND revoked_at IS NULL').run(this.now(), id);
     return Number(res.changes) === 1;
   }
 
@@ -190,7 +201,7 @@ export class AuthService {
     try {
       this.db.exec('BEGIN IMMEDIATE');
       if (inviteHash) {
-        const claim = this.db.prepare('UPDATE invites SET used_at = ? WHERE code_hash = ? AND used_by IS NULL AND revoked_at IS NULL').run(this.now(), inviteHash);
+        const claim = this.db.prepare('UPDATE invites SET used_at = ?, code = NULL WHERE code_hash = ? AND used_by IS NULL AND revoked_at IS NULL').run(this.now(), inviteHash);
         if (Number(claim.changes) !== 1) {
           this.db.exec('ROLLBACK');
           return { ok: false, code: 'BAD_INVITE' };

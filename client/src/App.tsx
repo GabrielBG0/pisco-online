@@ -120,6 +120,7 @@ function AdminPanel() {
   const lang = useStore((s) => s.lang);
   const [invite, setInvite] = useState('');
   const [copied, setCopied] = useState(false);
+  const [copiedId, setCopiedId] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
@@ -146,7 +147,16 @@ function AdminPanel() {
     else if (invite.startsWith(inv.hint) && inv.hint) setInvite('');
     await refresh();
   };
-  const label = (inv: InviteInfo) => (inv.hint ? `${inv.hint}-****-****` : `#${inv.id}`);
+  const label = (inv: InviteInfo) => inv.code ?? (inv.hint ? `${inv.hint}-****-****` : `#${inv.id}`);
+  const copyFromList = async (inv: InviteInfo) => {
+    if (!inv.code) return;
+    try {
+      await navigator.clipboard.writeText(inv.code);
+      setCopiedId(inv.id);
+    } catch {
+      /* clipboard blocked: the code is shown in the list to copy by hand */
+    }
+  };
   const create = async () => {
     setBusy(true);
     setError('');
@@ -189,7 +199,14 @@ function AdminPanel() {
                 <small>{t('admin.createdOn', { date: new Date(inv.createdAt).toLocaleDateString(lang) })}</small>
               </div>
               {inv.status === 'available' && (
-                <button className="mini-btn" type="button" onClick={() => void revoke(inv)}>{t('admin.revoke')}</button>
+                <span className="invite-actions">
+                  {inv.code && (
+                    <button className="mini-btn" type="button" onClick={() => void copyFromList(inv)}>
+                      {copiedId === inv.id ? t('admin.copiedShort') : t('btn.copy')}
+                    </button>
+                  )}
+                  <button className="mini-btn" type="button" onClick={() => void revoke(inv)}>{t('admin.revoke')}</button>
+                </span>
               )}
             </li>
           ))}
