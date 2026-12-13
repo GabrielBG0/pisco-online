@@ -161,3 +161,5 @@ h2, h3 { margin: 6px 0; }
 .form-error { color: #ffb4a8; margin: 0; font-size: 0.95rem; }
 .signed-in { margin: 0; opacity: 0.9; }
 .link-btn { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; font: inherit; cursor: pointer; }
+.admin { display: flex; flex-direction: column; gap: 8px; align-items: center; width: 100%; }
+.invite-code { font-size: 1.4rem; letter-spacing: 0.08em; user-select: all; }

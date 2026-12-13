@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { authenticate, connect, createRoom, joinRoom, kick, leaveRoom, logout, savedName, setSettings, startGame, useStore, setLang } from './store';
+import { authenticate, connect, createInvite, createRoom, joinRoom, kick, leaveRoom, logout, savedName, setSettings, startGame, useStore, setLang } from './store';
 import { translate } from './i18n';
 import { useT } from './useT';
 import { Table } from './Table';
@@ -115,6 +115,46 @@ function Login() {
   );
 }
 
+function AdminPanel() {
+  const t = useT();
+  const lang = useStore((s) => s.lang);
+  const [invite, setInvite] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const create = async () => {
+    setBusy(true);
+    setError('');
+    setCopied(false);
+    const r = await createInvite();
+    setBusy(false);
+    if (r.invite) return setInvite(r.invite);
+    const key = `err.${r.error}`;
+    setError(translate(lang, key) === key ? translate(lang, 'err.generic') : translate(lang, key));
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(invite);
+      setCopied(true);
+    } catch {
+      /* clipboard blocked: the code stays visible to copy by hand */
+    }
+  };
+  return (
+    <section className="admin">
+      {invite && (
+        <>
+          <code className="invite-code">{invite}</code>
+          <button className="btn" type="button" onClick={copy}>{copied ? t('admin.copied') : t('admin.copy')}</button>
+          <p className="hint">{t('admin.inviteHint')}</p>
+        </>
+      )}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <button className="btn ghost" type="button" disabled={busy} onClick={create}>{t('admin.createInvite')}</button>
+    </section>
+  );
+}
+
 function Home() {
   const t = useT();
   const user = useStore((s) => s.user);
@@ -165,6 +205,7 @@ function Home() {
           {t('home.create')}
         </button>
       )}
+      {user?.isAdmin && <AdminPanel />}
     </main>
   );
 }

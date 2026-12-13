@@ -132,6 +132,11 @@ const en = {
   'err.TOO_MANY_ROOMS': 'You already host too many rooms',
   'err.UNAUTHENTICATED': 'Please log in again',
   'err.NETWORK': 'Cannot reach the server',
+  'admin.createInvite': 'Create invite',
+  'admin.copy': 'Copy code',
+  'admin.copied': 'Code copied',
+  'admin.inviteHint': 'Each code works once',
+  'err.FORBIDDEN': 'You are not allowed to do that',
   'lang.switch': 'PT',
 } as const;
 
@@ -268,6 +273,11 @@ const ptBR: Record<Key, string> = {
   'err.TOO_MANY_ROOMS': 'Você já hospeda salas demais',
   'err.UNAUTHENTICATED': 'Entre novamente',
   'err.NETWORK': 'Não foi possível falar com o servidor',
+  'admin.createInvite': 'Criar convite',
+  'admin.copy': 'Copiar código',
+  'admin.copied': 'Código copiado',
+  'admin.inviteHint': 'Cada código funciona uma vez',
+  'err.FORBIDDEN': 'Você não tem permissão para isso',
   'lang.switch': 'EN',
 };
 

@@ -38,7 +38,7 @@ export interface Store {
   authRequired: boolean | null;
   signup: 'invite' | 'open' | 'closed';
   /** Logged in account, or null. */
-  user: { username: string; token: string } | null;
+  user: { username: string; token: string; isAdmin: boolean } | null;
   authBusy: boolean;
 }
 
@@ -155,7 +155,8 @@ function saveSession(user: Store['user']) {
 function loadSession(): Store['user'] {
   try {
     const v = JSON.parse(lsGet('pisco.session') ?? 'null') as { username?: unknown; token?: unknown } | null;
-    return v && typeof v.username === 'string' && typeof v.token === 'string' ? { username: v.username, token: v.token } : null;
+    // isAdmin only controls what the UI shows; it is refreshed from /api/me and the server enforces it.
+    return v && typeof v.username === 'string' && typeof v.token === 'string' ? { username: v.username, token: v.token, isAdmin: false } : null;
   } catch {
     return null;
   }
@@ -167,11 +168,18 @@ export async function authenticate(mode: 'login' | 'register', username: string,
   const { status, data } = await api(`/api/${mode}`, { body: { username, password, invite } });
   set({ authBusy: false });
   if (status === 200 || status === 201) {
-    saveSession({ username: String(data.username), token: String(data.token) });
+    saveSession({ username: String(data.username), token: String(data.token), isAdmin: data.isAdmin === true });
     open();
     return null;
   }
   return typeof data.error === 'string' ? data.error : 'generic';
+}
+
+/** Admin only: asks the server for a new single use invite code. */
+export async function createInvite(): Promise<{ invite?: string; error?: string }> {
+  const { status, data } = await api('/api/admin/invites', { body: {}, token: state.user?.token });
+  if (status === 201) return { invite: String(data.invite) };
+  return { error: typeof data.error === 'string' ? data.error : 'generic' };
 }
 
 export async function logout() {
@@ -200,7 +208,7 @@ export async function connect() {
     const saved = loadSession();
     if (saved) {
       const me = await api('/api/me', { token: saved.token });
-      if (me.status === 200) set({ user: saved });
+      if (me.status === 200) set({ user: { ...saved, isAdmin: me.data.isAdmin === true } });
       else if (me.status === 401) saveSession(null);
       else set({ user: saved }); // server unreachable: keep the session, the socket will retry
     }

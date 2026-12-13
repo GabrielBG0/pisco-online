@@ -15,7 +15,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "bot": "tsx scripts/bot.ts",
-    "invite": "tsx scripts/invite.ts"
+    "invite": "tsx scripts/invite.ts",
+    "admin": "tsx scripts/admin.ts"
   },
   "dependencies": {
     "ws": "^8.18.0"

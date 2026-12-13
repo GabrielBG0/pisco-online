@@ -30,10 +30,12 @@ export type AuthErrorCode =
 export interface Session {
   token: string;
   username: string;
+  isAdmin: boolean;
 }
 export interface AuthUser {
   id: number;
   username: string;
+  isAdmin: boolean;
 }
 export type AuthResult = { ok: true; session: Session } | { ok: false; code: AuthErrorCode };
 
@@ -108,6 +110,9 @@ export class AuthService {
         expires_at INTEGER NOT NULL
       );
     `);
+    // Added after the first release, so existing databases get the column here.
+    const columns = this.db.prepare('PRAGMA table_info(users)').all() as { name: string }[];
+    if (!columns.some((c) => c.name === 'is_admin')) this.db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0');
     this.dummyHash = hashPassword(randomBytes(12).toString('hex'));
     this.purgeExpired();
   }
@@ -128,11 +133,11 @@ export class AuthService {
     return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8)}`;
   }
 
-  private issue(userId: number, username: string): Session {
+  private issue(userId: number, username: string, isAdmin: boolean): Session {
     const token = randomBytes(32).toString('base64url');
     const t = this.now();
     this.db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(sha256(token), userId, t, t + this.sessionMs);
-    return { token, username };
+    return { token, username, isAdmin };
   }
 
   async register(username: string, password: string, invite: string): Promise<AuthResult> {
@@ -161,7 +166,7 @@ export class AuthService {
       const id = Number(res.lastInsertRowid);
       if (inviteHash) this.db.prepare('UPDATE invites SET used_by = ? WHERE code_hash = ?').run(id, inviteHash);
       this.db.exec('COMMIT');
-      return { ok: true, session: this.issue(id, username) };
+      return { ok: true, session: this.issue(id, username, false) };
     } catch (err) {
       try {
         this.db.exec('ROLLBACK');
@@ -174,20 +179,26 @@ export class AuthService {
   }
 
   async login(username: string, password: string): Promise<AuthResult> {
-    const row = this.db.prepare('SELECT id, username, pass_hash FROM users WHERE username_lc = ?').get(username.toLowerCase()) as
-      | { id: number; username: string; pass_hash: string }
+    const row = this.db.prepare('SELECT id, username, pass_hash, is_admin FROM users WHERE username_lc = ?').get(username.toLowerCase()) as
+      | { id: number; username: string; pass_hash: string; is_admin: number }
       | undefined;
     const ok = await verifyPassword(password.slice(0, PASSWORD_MAX), row?.pass_hash ?? (await this.dummyHash));
     if (!row || !ok) return { ok: false, code: 'BAD_CREDENTIALS' };
-    return { ok: true, session: this.issue(row.id, row.username) };
+    return { ok: true, session: this.issue(row.id, row.username, row.is_admin === 1) };
   }
 
   /** Resolves a session token to its user, or null when unknown or expired. */
   verify(token: string): AuthUser | null {
     const row = this.db
-      .prepare('SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?')
-      .get(sha256(token), this.now()) as { id: number; username: string } | undefined;
-    return row ? { id: row.id, username: row.username } : null;
+      .prepare('SELECT u.id, u.username, u.is_admin FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?')
+      .get(sha256(token), this.now()) as { id: number; username: string; is_admin: number } | undefined;
+    return row ? { id: row.id, username: row.username, isAdmin: row.is_admin === 1 } : null;
+  }
+
+  /** Grants or removes the admin role. Returns false when there is no such user. */
+  setAdmin(username: string, admin: boolean): boolean {
+    const res = this.db.prepare('UPDATE users SET is_admin = ? WHERE username_lc = ?').run(admin ? 1 : 0, username.toLowerCase());
+    return Number(res.changes) === 1;
   }
 
   logout(token: string) {

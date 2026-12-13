@@ -1,5 +1,5 @@
 /**
- * HTTP API for accounts: /api/config, /api/register, /api/login, /api/logout, /api/me.
+ * HTTP API for accounts: /api/config, /api/register, /api/login, /api/logout, /api/me, /api/admin/invites.
  * The client may live on another origin (Vercel), so sessions travel in an Authorization header, not cookies.
  */
 import type http from 'node:http';
@@ -84,6 +84,8 @@ const STATUS: Record<string, number> = {
   SIGNUP_CLOSED: 403,
   USERNAME_TAKEN: 409,
   TOO_MANY_ATTEMPTS: 429,
+  UNAUTHENTICATED: 401,
+  FORBIDDEN: 403,
 };
 
 /**
@@ -95,7 +97,8 @@ export function createApi(opts: ApiOptions) {
   const loginFailsByIp = new RateLimiter(10, 15 * 60_000);
   const loginFailsByUser = new RateLimiter(8, 15 * 60_000);
   const registerByIp = new RateLimiter(10, 60 * 60_000);
-  const sweeper = setInterval(() => [loginFailsByIp, loginFailsByUser, registerByIp].forEach((l) => l.sweep()), 10 * 60_000);
+  const invitesByAdmin = new RateLimiter(30, 60 * 60_000);
+  const sweeper = setInterval(() => [loginFailsByIp, loginFailsByUser, registerByIp, invitesByAdmin].forEach((l) => l.sweep()), 10 * 60_000);
   sweeper.unref();
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
@@ -134,7 +137,15 @@ export function createApi(opts: ApiOptions) {
 
     if (url.pathname === '/api/me' && req.method === 'GET') {
       const user = auth.verify(bearer(req));
-      return send(res, user ? 200 : 401, user ? { username: user.username } : { error: 'UNAUTHENTICATED' }), true;
+      return send(res, user ? 200 : 401, user ? { username: user.username, isAdmin: user.isAdmin } : { error: 'UNAUTHENTICATED' }), true;
+    }
+    if (url.pathname === '/api/admin/invites' && req.method === 'POST') {
+      // The role is read from the database on every request, never taken from the client.
+      const user = auth.verify(bearer(req));
+      const error = !user ? 'UNAUTHENTICATED' : !user.isAdmin ? 'FORBIDDEN' : invitesByAdmin.blocked(String(user.id)) ? 'TOO_MANY_ATTEMPTS' : null;
+      if (error) return send(res, STATUS[error]!, { error }), true;
+      invitesByAdmin.hit(String(user!.id));
+      return send(res, 201, { invite: auth.createInvite() }), true;
     }
     if (url.pathname === '/api/logout' && req.method === 'POST') {
       const token = bearer(req);

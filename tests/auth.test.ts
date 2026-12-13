@@ -56,7 +56,7 @@ describe('auth', () => {
     const { token, username } = (await res.json()) as { token: string; username: string };
     expect(username).toBe('alice');
     const me = await fetch(base + '/api/me', { headers: { authorization: `Bearer ${token}` } });
-    expect(await me.json()).toEqual({ username: 'alice' });
+    expect(await me.json()).toEqual({ username: 'alice', isAdmin: false });
     await post('/api/logout', {}, { authorization: `Bearer ${token}` });
     expect((await fetch(base + '/api/me', { headers: { authorization: `Bearer ${token}` } })).status).toBe(401);
   });
@@ -66,6 +66,22 @@ describe('auth', () => {
     const dump = JSON.stringify([...rows.prepare('SELECT * FROM users').all(), ...rows.prepare('SELECT * FROM sessions').all()]);
     expect(dump).not.toContain(PW);
     expect(dump).toContain('scrypt$');
+  });
+
+  it('lets only admins create invites', async () => {
+    const login = async () => (await (await post('/api/login', { username: 'alice', password: PW })).json()) as { token: string; isAdmin: boolean };
+    const before = await login();
+    expect(before.isAdmin).toBe(false);
+    const headers = { authorization: `Bearer ${before.token}` };
+    expect((await post('/api/admin/invites', {})).status).toBe(401);
+    expect((await post('/api/admin/invites', {}, headers)).status).toBe(403);
+    expect(auth.setAdmin('ALICE', true)).toBe(true);
+    const res = await post('/api/admin/invites', {}, headers);
+    expect(res.status).toBe(201);
+    const { invite } = (await res.json()) as { invite: string };
+    expect((await post('/api/register', { username: 'erin', password: PW, invite })).status).toBe(201);
+    auth.setAdmin('alice', false);
+    expect((await post('/api/admin/invites', {}, headers)).status).toBe(403);
   });
 
   it('locks a username out after repeated failures', async () => {

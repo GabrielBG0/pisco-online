@@ -91,7 +91,7 @@ JSON messages are validated and size-capped (4 KB), actions are rate limited per
 The server requires login by default. Accounts live in a SQLite file (`data/pisco.db`, Node 22.13+ built-in `node:sqlite`).
 
 - Passwords are hashed with scrypt; session tokens are random and only their SHA-256 is stored. Sessions last 30 days and `Log out` revokes them.
-- Signup is invite only. Create codes on the server with `npm run invite [count]`. Set `SIGNUP=open` or `SIGNUP=closed` to change that.
+- Signup is invite only. Create codes on the server with `npm run invite [count]`, or in the web page when logged in as an admin. Grant the role with `npm run admin <username>` (`--remove` takes it away). Set `SIGNUP=open` or `SIGNUP=closed` to change that.
 - The WebSocket must authenticate within 8 seconds, and in game the display name is the account name (the client cannot choose another).
 - Login and signup are rate limited per IP and per username, the API and WebSocket check `Origin` against `ALLOWED_ORIGINS`, and there are per IP connection caps, a rooms per user cap, and security headers (CSP, frame, referrer).
 - `AUTH=off` disables login for playing on a home network. Do not expose that mode to the internet.
