@@ -65,7 +65,7 @@ describe('integration', () => {
     b.send({ type: 'startGame' });
     b.send({ type: 'action', action: { type: 'tick' } });
     await until(() => b.errors.includes('NOT_HOST') && b.errors.includes('BAD_MESSAGE'));
-    a.send({ type: 'setSettings', settings: { peekSeconds: 1, jumpWindowMs: 0 } });
+    a.send({ type: 'setSettings', settings: { peekSeconds: 1, finalJumpSeconds: 2 } });
     a.send({ type: 'startGame' });
     await until(() => !!a.view && !!b.view && !!c.view);
     expect(a.view!.phase).toBe('INITIAL_PEEK');
@@ -89,7 +89,7 @@ describe('integration', () => {
         if (!cl.view || cl.ws.readyState !== WebSocket.OPEN) continue;
         const act = botAction(cl.view, rng, Date.now(), { stopChance: 0.15 });
         if (act && act.type !== 'ackRound') cl.send({ type: 'action', action: act });
-        if (!dropped && cl === b && cl.view.round === 1 && cl.view.discardCount > 3) {
+        if (!dropped && cl === b && cl.view.round === 1 && cl.view.discardCount > 2) {
           dropped = true;
           const { token, playerId } = b;
           b.ws.close();
@@ -116,6 +116,28 @@ describe('integration', () => {
     expect(a.view!.players.flatMap((p) => p.slots).every((s) => s.state !== 'down')).toBe(true);
     clients.forEach((cl) => cl.ws.close());
   }, 40000);
+
+  it('ends the last call on time even after a wrong jump', async () => {
+    const [a, b] = [new Client(app.port), new Client(app.port)];
+    await a.open();
+    a.send({ type: 'createRoom', name: 'Ana' });
+    await until(() => !!a.code);
+    await b.open();
+    b.send({ type: 'joinRoom', code: a.code, name: 'Bia' });
+    await until(() => !!b.playerId);
+    a.send({ type: 'startGame' });
+    await until(() => !!a.view);
+    // Skip straight to the last call, with a pile to jump on and a reveal that outlives it.
+    const g = app.hub.rooms.get(a.code)!.game!;
+    g.phase = 'LAST_CALL';
+    g.discard = [g.deck.pop()!];
+    g.players[0]!.slots[0]!.card = g.deck.splice(g.deck.findIndex((x) => x.rank !== g.discard[0]!.rank), 1)[0]!;
+    g.lastCallUntilMs = Date.now() + 4000;
+    a.send({ type: 'action', action: { type: 'jump', target: { playerId: a.playerId, slot: 0 }, expectedVersion: 0 } });
+    await until(() => a.view!.phase === 'ROUND_END', 8000);
+    a.ws.close();
+    b.ws.close();
+  }, 15000);
 
   it('rejects a bad token and unknown rooms', async () => {
     const x = new Client(app.port);

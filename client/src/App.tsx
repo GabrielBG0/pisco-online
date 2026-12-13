@@ -352,7 +352,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
       </label>
       <NumField label={t('set.maxRounds')} off value={settings.maxRounds} min={LIMITS.maxRounds[0]} max={LIMITS.maxRounds[1]} onChange={(n) => setSettings({ maxRounds: n })} />
       <NumField label={t('set.peekSeconds')} value={settings.peekSeconds} min={LIMITS.peekSeconds[0]} max={LIMITS.peekSeconds[1]} onChange={(n) => setSettings({ peekSeconds: n ?? 5 })} />
-      <NumField label={t('set.jumpWindowMs')} value={settings.jumpWindowMs} min={LIMITS.jumpWindowMs[0]} max={LIMITS.jumpWindowMs[1]} onChange={(n) => setSettings({ jumpWindowMs: n ?? 2000 })} />
+      <NumField label={t('set.finalJumpSeconds')} value={settings.finalJumpSeconds} min={LIMITS.finalJumpSeconds[0]} max={LIMITS.finalJumpSeconds[1]} onChange={(n) => setSettings({ finalJumpSeconds: n ?? 5 })} />
       <NumField label={t('set.giveSeconds')} value={settings.giveSeconds} min={LIMITS.giveSeconds[0]} max={LIMITS.giveSeconds[1]} onChange={(n) => setSettings({ giveSeconds: n ?? 10 })} />
       <NumField label={t('set.turnTimeout')} off value={settings.turnTimeoutSeconds} min={LIMITS.turnTimeoutSeconds[0]} max={LIMITS.turnTimeoutSeconds[1]} onChange={(n) => setSettings({ turnTimeoutSeconds: n })} />
       <NumField label={t('set.maxPlayers')} value={settings.maxPlayers} min={LIMITS.maxPlayers[0]} max={LIMITS.maxPlayers[1]} onChange={(n) => setSettings({ maxPlayers: n ?? 6 })} />

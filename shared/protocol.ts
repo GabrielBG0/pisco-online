@@ -77,7 +77,7 @@ export function normalizeSettings(patch: unknown, base: Settings = DEFAULT_SETTI
   if ('continueAfterLoss' in p) out.continueAfterLoss = p.continueAfterLoss === true;
   if ('maxRounds' in p) out.maxRounds = p.maxRounds === null ? null : clamp(p.maxRounds, LIMITS.maxRounds, 10);
   if ('peekSeconds' in p) out.peekSeconds = clamp(p.peekSeconds, LIMITS.peekSeconds, base.peekSeconds);
-  if ('jumpWindowMs' in p) out.jumpWindowMs = clamp(p.jumpWindowMs, LIMITS.jumpWindowMs, base.jumpWindowMs);
+  if ('finalJumpSeconds' in p) out.finalJumpSeconds = clamp(p.finalJumpSeconds, LIMITS.finalJumpSeconds, base.finalJumpSeconds);
   if ('giveSeconds' in p) out.giveSeconds = clamp(p.giveSeconds, LIMITS.giveSeconds, base.giveSeconds);
   if ('turnTimeoutSeconds' in p)
     out.turnTimeoutSeconds = p.turnTimeoutSeconds === null ? null : clamp(p.turnTimeoutSeconds, LIMITS.turnTimeoutSeconds, 60);
@@ -119,9 +119,10 @@ export function parseClientAction(x: unknown): ClientAction | null {
     }
     case 'powerSwap': {
       if (x.skip === true) return { type: 'powerSwap', skip: true };
-      const looked = parseRef(x.looked);
-      if (!looked || !isIdx(x.mySlot)) return null;
-      return { type: 'powerSwap', looked, mySlot: x.mySlot };
+      const first = parseRef(x.first);
+      const second = parseRef(x.second);
+      if (!first || !second) return null;
+      return { type: 'powerSwap', first, second };
     }
     case 'jump': {
       const target = parseRef(x.target);

@@ -1,3 +1,4 @@
+import type { GameState } from '@shared/types';
 import { describe, expect, it } from 'vitest';
 import { applyAction, cardPoints, computeStandings, createGame, reshuffleIfNeeded, scoreHand, viewFor } from '@shared/engine';
 import { DEFAULT_SETTINGS } from '@shared/constants';
@@ -25,12 +26,12 @@ describe('scoring', () => {
 });
 
 describe('setup', () => {
-  it('deals 4 cards each, one discard, rest in deck, starts in INITIAL_PEEK', () => {
+  it('deals 4 cards each, empty discard pile, rest in deck, starts in INITIAL_PEEK', () => {
     const s = createGame(DEFAULT_SETTINGS, ['a', 'b', 'c'], rng);
     expect(s.phase).toBe('INITIAL_PEEK');
     expect(s.players.every((p) => p.slots.length === 4)).toBe(true);
-    expect(s.discard.length).toBe(1);
-    expect(s.deck.length).toBe(52 - 12 - 1);
+    expect(s.discard.length).toBe(0);
+    expect(s.deck.length).toBe(52 - 12);
   });
   it('round starts after everyone peeked and peekSeconds elapsed', () => {
     let s = createGame({ ...DEFAULT_SETTINGS, peekSeconds: 5 }, ['a', 'b'], rng);
@@ -131,51 +132,43 @@ describe('powers', () => {
     expect(s.activeId).toBe('p1');
     expect(s.phase).toBe('AWAIT_ACTION');
   });
-  it('J looks at another card then optionally swaps blind with own slot', () => {
-    let s = withPower('JS');
-    s = act(s, 'p0', { type: 'powerLook', targets: [{ playerId: 'p1', slot: 0 }] }).state;
-    expect(s.phase).toBe('POWER_PENDING');
-    expect(s.power?.stage).toBe('swap');
-    const r = act(s, 'p0', { type: 'powerSwap', looked: { playerId: 'p1', slot: 0 }, mySlot: 3 });
-    expect(code(cardAt(r.state, 'p0', 3))).toBe('KD');
-    expect(code(cardAt(r.state, 'p1', 0))).toBe('5C');
-    expect(player(r.state, 'p0').slots[3]!.version).toBe(1);
-    expect(player(r.state, 'p1').slots[0]!.version).toBe(1);
+  const ref = (playerId: string, slot: number) => ({ playerId, slot });
+  const lookJ = (targets = [ref('p1', 0)]) => act(withPower('JS'), 'p0', { type: 'powerLook', targets }).state;
+  const lookK = (targets = [ref('p1', 0), ref('p1', 1)]) => act(withPower('KS'), 'p0', { type: 'powerLook', targets }).state;
+  const expectSwapped = (before: GameState, x: ReturnType<typeof ref>, y: ReturnType<typeof ref>) => {
+    const r = act(before, 'p0', { type: 'powerSwap', first: x, second: y });
+    expect(cardAt(r.state, x.playerId, x.slot)).toEqual(cardAt(before, y.playerId, y.slot));
+    expect(cardAt(r.state, y.playerId, y.slot)).toEqual(cardAt(before, x.playerId, x.slot));
     expect(r.state.activeId).toBe('p1');
-  });
-  it('J on own card offers no swap', () => {
-    const s = act(withPower('JD'), 'p0', { type: 'powerLook', targets: [{ playerId: 'p0', slot: 1 }] }).state;
-    expect(s.phase).toBe('AWAIT_ACTION');
-    expect(s.activeId).toBe('p1');
-  });
-  it('J swap can be skipped', () => {
-    let s = withPower('JC');
-    s = act(s, 'p0', { type: 'powerLook', targets: [{ playerId: 'p2', slot: 0 }] }).state;
-    s = act(s, 'p0', { type: 'powerSwap', skip: true }).state;
-    expect(s.activeId).toBe('p1');
-    expect(code(cardAt(s, 'p2', 0))).not.toBeNull();
-  });
-  it('K looks at two, swaps exactly one of them, the other stays', () => {
-    let s = withPower('KS');
-    s = act(s, 'p0', { type: 'powerLook', targets: [{ playerId: 'p1', slot: 0 }, { playerId: 'p1', slot: 1 }] }).state;
+  };
+  it('J looks at one card then may swap any two cards', () => {
+    const s = lookJ();
     expect(s.power?.stage).toBe('swap');
-    expect(s.power?.looked.length).toBe(2);
-    const r = act(s, 'p0', { type: 'powerSwap', looked: { playerId: 'p1', slot: 1 }, mySlot: 0 });
-    expect(code(cardAt(r.state, 'p0', 0))).toBe('8D');
-    expect(code(cardAt(r.state, 'p1', 1))).toBe('2C');
-    expect(code(cardAt(r.state, 'p1', 0))).toBe('KD');
+    expectSwapped(s, ref('p1', 0), ref('p0', 3));
+    expectSwapped(s, ref('p0', 0), ref('p2', 2)); // neither was looked at
+    expectSwapped(s, ref('p2', 0), ref('p2', 1)); // same opponent
+    expectSwapped(s, ref('p0', 0), ref('p0', 1)); // both own
   });
-  it('K with one own card: own card cannot be swapped, other can', () => {
-    let s = withPower('KH');
-    s = act(s, 'p0', { type: 'powerLook', targets: [{ playerId: 'p0', slot: 0 }, { playerId: 'p1', slot: 2 }] }).state;
-    expect(s.power?.looked).toHaveLength(1);
-    expect(tryAct(s, 'p0', { type: 'powerSwap', looked: { playerId: 'p0', slot: 0 }, mySlot: 1 }).error?.code).toBe('OWN_CARD');
-    const r = act(s, 'p0', { type: 'powerSwap', looked: { playerId: 'p1', slot: 2 }, mySlot: 1 });
-    expect(code(cardAt(r.state, 'p0', 1))).toBe('9D');
+  it('J can still swap after looking at an own card', () => {
+    const s = lookJ([ref('p0', 1)]);
+    expect(s.power?.stage).toBe('swap');
+    expectSwapped(s, ref('p0', 1), ref('p1', 2));
   });
-  it('K with two own cards offers no swap', () => {
-    const s = act(withPower('KC'), 'p0', { type: 'powerLook', targets: [{ playerId: 'p0', slot: 0 }, { playerId: 'p0', slot: 1 }] }).state;
+  it('J swap is optional', () => {
+    const s = act(lookJ(), 'p0', { type: 'powerSwap', skip: true }).state;
     expect(s.activeId).toBe('p1');
+  });
+  it('K looks at two cards then may swap any two cards', () => {
+    const s = lookK();
+    expect(s.power?.looked.length).toBe(2);
+    expectSwapped(s, ref('p1', 1), ref('p0', 0));
+    expectSwapped(lookK([ref('p0', 0), ref('p0', 1)]), ref('p1', 0), ref('p2', 0));
+  });
+  it('rejects a swap of one slot with itself or with an empty slot', () => {
+    const s = structuredClone(lookJ());
+    s.players[2]!.slots[0]!.card = null;
+    expect(tryAct(s, 'p0', { type: 'powerSwap', first: ref('p0', 0), second: ref('p0', 0) }).error?.code).toBe('BAD_TARGET');
+    expect(tryAct(s, 'p0', { type: 'powerSwap', first: ref('p0', 0), second: ref('p2', 0) }).error?.code).toBe('BAD_TARGET');
   });
   it('rejects invalid power targets', () => {
     const s0 = setup(3, {}, { deck: ['KS'], hands: { p0: [null, '3C', '4C', '5C'] } });
@@ -184,7 +177,7 @@ describe('powers', () => {
     expect(tryAct(s, 'p0', { type: 'powerLook', targets: [{ playerId: 'p1', slot: 0 }] }).error?.code).toBe('BAD_TARGET');
     expect(tryAct(s, 'p0', { type: 'powerLook', targets: [{ playerId: 'p1', slot: 0 }, { playerId: 'p1', slot: 0 }] }).error?.code).toBe('BAD_TARGET');
     expect(tryAct(s, 'p0', { type: 'powerLook', targets: [{ playerId: 'zz', slot: 0 }, { playerId: 'p1', slot: 0 }] }).error?.code).toBe('BAD_TARGET');
-    expect(tryAct(s, 'p0', { type: 'powerSwap', looked: { playerId: 'p1', slot: 0 }, mySlot: 1 }).error?.code).toBe('BAD_STAGE');
+    expect(tryAct(s, 'p0', { type: 'powerSwap', first: { playerId: 'p1', slot: 0 }, second: { playerId: 'p0', slot: 1 } }).error?.code).toBe('BAD_STAGE');
   });
   it('no power on a Q/J/K that is swapped out or jumped away', () => {
     let s = setup(3, {}, { hands: { p0: ['2C', '3C', '4C', '5C'], p1: ['QD', '8D', '9D', 'AD'] }, discard: ['QS'] });
@@ -193,7 +186,7 @@ describe('powers', () => {
     expect(s.power).toBeNull();
     expect(code(top(s))).toBe('QD');
   });
-  it('a looked card that moved during the swap stage is not swappable (revalidated)', () => {
+  it('jumping the looked card drops its mark but keeps the swap', () => {
     let s = setup(3, {}, { deck: ['JS'], hands: { p1: ['8D', '3D', '4D', '5D'] }, discard: ['8S'] });
     s = act(s, 'p0', { type: 'drawDeck' }, T0).state;
     s = act(s, 'p0', { type: 'discardDrawn' }, T0).state; // top is J now
@@ -204,21 +197,27 @@ describe('powers', () => {
     s = structuredClone(s);
     s.players[1]!.slots[1]!.card = c('JD');
     s = act(s, 'p1', { type: 'jump', target: { playerId: 'p1', slot: 1 }, expectedVersion: 0 }).state;
-    // The looked slot is now empty, there is nothing left to swap, so the power ends.
-    expect(s.phase).toBe('AWAIT_ACTION');
-    expect(s.activeId).toBe('p1');
+    expect(s.phase).toBe('POWER_PENDING');
+    expect(s.power?.looked).toHaveLength(0);
   });
 });
 
 describe('jump in', () => {
-  it('next player cannot draw or take until the window passes', () => {
-    let s = setup(3, { jumpWindowMs: 2000 });
-    s.jump = { openedAtMs: T0, topRank: 6 };
-    const early = tryAct(s, 'p0', { type: 'drawDeck' }, T0 + 1999);
-    expect(early.error?.code).toBe('TOO_EARLY');
-    expect(tryAct(s, 'p0', { type: 'takeDiscard', slot: 0 }, T0 + 500).error?.code).toBe('TOO_EARLY');
-    expect(tryAct(s, 'p0', { type: 'drawDeck' }, T0 + 2000).error).toBeUndefined();
-    expect(tryAct(s, 'p0', { type: 'callStop' }, T0 + 10).error).toBeUndefined();
+  it('next player may draw or take at once, and jumping stays open while they hold a card', () => {
+    let s = setup(3, {}, { hands: { p1: ['6D', '3D', '4D', '5D'] }, discard: ['6S'] });
+    expect(tryAct(s, 'p0', { type: 'takeDiscard', slot: 0 }).error).toBeUndefined();
+    s = act(s, 'p0', { type: 'drawDeck' }).state;
+    const r = act(s, 'p1', { type: 'jump', target: { playerId: 'p1', slot: 0 }, expectedVersion: 0 }, T0 + 3_600_000);
+    expect(code(top(r.state))).toBe('6D');
+    expect(r.state.phase).toBe('HOLDING_DRAWN');
+  });
+  it('a jump that arrives after a different card landed is a miss with a penalty', () => {
+    let s = setup(3, {}, { hands: { p1: ['6D', '3D', '4D', '5D'] }, discard: ['6S'], deck: ['9S', '10S'] });
+    s = act(s, 'p0', { type: 'drawDeck' }).state;
+    s = act(s, 'p0', { type: 'discardDrawn' }).state;
+    const r = act(s, 'p1', { type: 'jump', target: { playerId: 'p1', slot: 0 }, expectedVersion: 0 });
+    expect(r.events.find((e) => e.type === 'jumpResult')).toMatchObject({ ok: false });
+    expect(player(r.state, 'p1').slots).toHaveLength(5);
   });
   it('correct jump on own card removes it, leaves an empty slot and does not change turn', () => {
     let s = setup(3, {}, { hands: { p2: ['6D', '3D', '4D', '5D'] }, discard: ['6S'] });
@@ -298,11 +297,6 @@ describe('jump in', () => {
     expect(bad.error?.code).toBe('STALE');
     expect(bad.state).toBe(s2);
   });
-  it('jump is not possible while the active player holds a drawn card', () => {
-    let s = setup(3, {}, { hands: { p1: ['6D', '3D', '4D', '5D'] }, discard: ['6S'] });
-    s = act(s, 'p0', { type: 'drawDeck' }).state;
-    expect(tryAct(s, 'p1', { type: 'jump', target: { playerId: 'p1', slot: 0 }, expectedVersion: 0 }).error?.code).toBe('JUMP_CLOSED');
-  });
   it('jump works during power resolution', () => {
     let s = setup(3, {}, { deck: ['QS'], hands: { p1: ['QD', '3D', '4D', '5D'] } });
     s = act(act(s, 'p0', { type: 'drawDeck' }).state, 'p0', { type: 'discardDrawn' }).state;
@@ -337,6 +331,57 @@ describe('jump in', () => {
   });
 });
 
+describe('first card', () => {
+  it('a round starts with an empty pile: no take, no jump, no Stop until a card is thrown', () => {
+    let s = createGame(DEFAULT_SETTINGS, ['a', 'b'], rng);
+    expect(s.discard).toHaveLength(0);
+    for (const id of ['a', 'b']) s = act(s, id, { type: 'peekInitial', slots: [0, 1] }).state;
+    const later = T0 + DEFAULT_SETTINGS.peekSeconds * 1000;
+    s = act(s, '', { type: 'tick' }, later).state;
+    expect(s.phase).toBe('AWAIT_ACTION');
+    expect(tryAct(s, s.activeId, { type: 'callStop' }).error?.code).toBe('NO_DISCARD');
+    expect(tryAct(s, s.activeId, { type: 'takeDiscard', slot: 0 }).error?.code).toBe('NO_DISCARD');
+    s = act(s, s.activeId, { type: 'drawDeck' }, later).state;
+    s = act(s, s.activeId, { type: 'discardDrawn' }, later).state;
+    expect(s.discard).toHaveLength(1);
+  });
+});
+
+describe('last call', () => {
+  // p1 and p2 both take their final turns by discarding; the last discard is a 6.
+  const lastCall = () => {
+    let s = setup(3, { finalJumpSeconds: 5 }, { deck: ['6H', '9S'], hands: { p1: ['6D', '3D', '4D', '5D'], p2: ['2H', '3H', '4H', '5H'] } });
+    s = act(s, 'p0', { type: 'callStop' }).state;
+    for (const id of ['p1', 'p2']) {
+      s = act(s, id, { type: 'drawDeck' }).state;
+      s = act(s, id, { type: 'discardDrawn' }).state;
+    }
+    return s;
+  };
+  it('keeps jumping open after the last turn, then ends the round', () => {
+    let s = lastCall();
+    expect(s.phase).toBe('LAST_CALL');
+    expect(act(s, '', { type: 'tick' }, T0 + 4999).state.phase).toBe('LAST_CALL');
+    expect(tryAct(s, 'p0', { type: 'drawDeck' }).error?.code).toBe('BAD_PHASE');
+    s = act(s, 'p1', { type: 'jump', target: { playerId: 'p1', slot: 0 }, expectedVersion: 0 }, T0 + 4000).state;
+    expect(s.lastCallUntilMs).toBe(T0 + 9000); // restarted by the landing card
+    s = act(s, '', { type: 'tick' }, T0 + 9000).state;
+    expect(s.phase).toBe('ROUND_END');
+    expect(s.lastRound!.hands.p1![0]).toBeNull();
+  });
+  it('waits for a pending give', () => {
+    let s = lastCall();
+    s = act(s, 'p2', { type: 'jump', target: { playerId: 'p1', slot: 0 }, expectedVersion: 0 }, T0 + 1000).state;
+    s = act(s, '', { type: 'tick' }, T0 + 60_000).state;
+    expect(s.phase).toBe('LAST_CALL');
+    s = act(s, 'p2', { type: 'giveCard', slot: 0 }, T0 + 60_000).state;
+    expect(act(s, '', { type: 'tick' }, T0 + 65_000).state.phase).toBe('ROUND_END');
+  });
+  it('the host can end it', () => {
+    expect(act(lastCall(), '', { type: 'skipTurn' }).state.phase).toBe('ROUND_END');
+  });
+});
+
 describe('stop', () => {
   it('caller gets no extra turn and each other player gets exactly one more', () => {
     let s = setup(4, {}, { deck: ['9S', '9H', '9D', '9C', '10S'] });
@@ -344,9 +389,13 @@ describe('stop', () => {
     expect(s.stopCaller).toBe('p0');
     const turns: string[] = [];
     let now = T0;
-    while (s.phase === 'FINAL_TURNS') {
+    while (s.phase === 'FINAL_TURNS' || s.phase === 'LAST_CALL') {
+      if (s.phase === 'LAST_CALL') {
+        s = act(s, '', { type: 'skipTurn' }).state;
+        continue;
+      }
       turns.push(s.activeId);
-      now += 3000; // let the jump window pass
+      now += 3000;
       s = act(s, s.activeId, { type: 'drawDeck' }, now).state;
       s = act(s, s.activeId, { type: 'discardDrawn' }, now).state;
     }
@@ -390,7 +439,7 @@ describe('deck exhaustion', () => {
 describe('scoring across rounds and losing', () => {
   const finish = (s: ReturnType<typeof setup>) => {
     s = act(s, 'p0', { type: 'callStop' }).state;
-    while (s.phase === 'FINAL_TURNS') s = act(s, '', { type: 'skipTurn' }).state;
+    while (s.phase === 'FINAL_TURNS' || s.phase === 'LAST_CALL') s = act(s, '', { type: 'skipTurn' }).state;
     return s;
   };
   const hands = (a: (string | null)[], b: (string | null)[], cc: (string | null)[] = ['2D', '2H', '2S', 'AC']) => ({ p0: a, p1: b, p2: cc });
@@ -433,7 +482,7 @@ describe('scoring across rounds and losing', () => {
     s.players[0]!.score = 20;
     s.players[1]!.score = 58;
     s = act(s, 'p0', { type: 'callStop' }).state;
-    s = act(s, '', { type: 'skipTurn' }).state;
+    while (s.phase === 'FINAL_TURNS' || s.phase === 'LAST_CALL') s = act(s, '', { type: 'skipTurn' }).state;
     expect(s.players.map((p) => p.score)).toEqual([60, 60]);
     expect(computeStandings(s).map((x) => x.rank)).toEqual([1, 1]);
   });
@@ -491,7 +540,7 @@ describe('scoring across rounds and losing', () => {
     s.players[0]!.score = 50;
     s.players[1]!.score = 50;
     s = act(s, 'p0', { type: 'callStop' }).state;
-    s = act(s, '', { type: 'skipTurn' }).state;
+    while (s.phase === 'FINAL_TURNS' || s.phase === 'LAST_CALL') s = act(s, '', { type: 'skipTurn' }).state;
     expect(s.phase).toBe('ROUND_END');
     expect(s.players.every((p) => p.lostAtRound === 1)).toBe(true);
   });
@@ -511,7 +560,7 @@ describe('views never leak', () => {
   it('showdown reveals every hand', () => {
     let s = setup(3);
     s = act(s, 'p0', { type: 'callStop' }).state;
-    while (s.phase === 'FINAL_TURNS') s = act(s, '', { type: 'skipTurn' }).state;
+    while (s.phase === 'FINAL_TURNS' || s.phase === 'LAST_CALL') s = act(s, '', { type: 'skipTurn' }).state;
     const v = viewFor(s, 'p1', T0);
     expect(v.players.flatMap((p) => p.slots).every((x) => x.state === 'up')).toBe(true);
     expect(v.lastRound).not.toBeNull();

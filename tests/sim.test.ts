@@ -75,7 +75,7 @@ describe('simulation', () => {
         loseThreshold: 15 + Math.floor(r() * 46),
         continueAfterLoss: continueMode,
         maxRounds: r() < 0.3 ? 1 + Math.floor(r() * 3) : null,
-        jumpWindowMs: Math.floor(r() * 2500),
+        finalJumpSeconds: 2 + Math.floor(r() * 4),
         peekSeconds: 1 + Math.floor(r() * 5),
         giveSeconds: 3 + Math.floor(r() * 8),
       };
@@ -165,6 +165,11 @@ describe('simulation', () => {
             continue;
           }
         }
+        if (s.phase === 'LAST_CALL' && !s.pendingGives.length) {
+          now = Math.max(now, s.lastCallUntilMs!);
+          apply('', { type: 'tick' });
+          continue;
+        }
         if (r() < 0.02) {
           apply('', { type: 'skipTurn' });
           continue;
@@ -173,7 +178,7 @@ describe('simulation', () => {
         const a = botAction(viewFor(s, active, now), r, now, { stopChance: lazy ? 0.002 : 0.06 });
         if (a) {
           const err = apply(active, a);
-          if (err && err.code !== 'TOO_EARLY') throw new Error(`bot action rejected: ${a.type} ${err.code} ${err.message}`);
+          if (err) throw new Error(`bot action rejected: ${a.type} ${err.code} ${err.message}`);
         }
       }
       if (!lazy) expect(s.phase, `seed ${seed} did not finish`).toBe('GAME_END');

@@ -18,8 +18,8 @@ export interface Settings {
   maxRounds: number | null;
   /** Seconds a peek stays visible. */
   peekSeconds: number;
-  /** Milliseconds the next player must wait before drawing or taking the discard. */
-  jumpWindowMs: number;
+  /** Seconds left to jump in after the last turn of a round, restarted by every card that lands. */
+  finalJumpSeconds: number;
   /** Seconds a jumper has to pick the card to give. */
   giveSeconds: number;
   /** Optional per turn timer in seconds (null = off). Handled by the server. */
@@ -35,6 +35,7 @@ export type Phase =
   | 'HOLDING_DRAWN'
   | 'POWER_PENDING'
   | 'FINAL_TURNS'
+  | 'LAST_CALL'
   | 'ROUND_END'
   | 'GAME_END';
 
@@ -60,11 +61,6 @@ export interface PlayerState {
   peek: { slots: [number, number]; atMs: number } | null;
   /** Ready for the next round. */
   acked: boolean;
-}
-
-export interface JumpWindow {
-  openedAtMs: number;
-  topRank: number;
 }
 
 export interface PendingGive {
@@ -105,6 +101,7 @@ export interface LogEntry {
   code: string;
   a?: string;
   b?: string;
+  c?: string;
   /** Only ever a card that is public (landed on the discard pile or was revealed). */
   card?: Card;
   n?: number;
@@ -128,7 +125,8 @@ export interface GameState {
   stopCaller: string | null;
   finalTurnsLeft: string[];
   power: PowerState | null;
-  jump: JumpWindow | null;
+  /** When the last chance to jump ends, only set in LAST_CALL. */
+  lastCallUntilMs: number | null;
   pendingGives: PendingGive[];
   reveals: Reveal[];
   lastRound: RoundResult | null;
@@ -147,7 +145,7 @@ export type Action =
   | { type: 'swapDrawn'; slot: number }
   | { type: 'discardDrawn' }
   | { type: 'powerLook'; targets: SlotRef[] }
-  | { type: 'powerSwap'; looked: SlotRef; mySlot: number }
+  | { type: 'powerSwap'; first: SlotRef; second: SlotRef }
   | { type: 'powerSwap'; skip: true }
   | { type: 'callStop' }
   | { type: 'jump'; target: SlotRef; expectedVersion: number }
@@ -231,7 +229,7 @@ export interface PlayerView {
   holding: boolean;
   /** The drawn card, only for the active player. */
   held: Card | null;
-  jump: { open: boolean; topRank: number | null; drawGateUntilMs: number };
+  lastCallUntilMs: number | null;
   pendingGives: PendingGive[];
   /** Power in progress. `looked` only for the acting player, and only refs, never values. */
   power: { kind: 'Q' | 'J' | 'K'; stage: 'look' | 'swap'; looked: SlotRef[] } | null;

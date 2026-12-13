@@ -50,9 +50,10 @@ export function Table() {
   const needLook = powerKind === 'K' ? 2 : 1;
   const armed = armedUntil > Date.now() && !showdown;
   const peekActive = !!s.peek && s.peek.startedAt + s.peek.durationMs > Date.now();
-  const gateMs = Math.max(0, view.jump.drawGateUntilMs - serverNow());
+  const lastCall = view.phase === 'LAST_CALL';
+  const lastCallSecs = Math.max(0, Math.ceil(((view.lastCallUntilMs ?? 0) - serverNow()) / 1000));
   const flashLive = !!s.flash && s.flash.until > Date.now();
-  const needTick = peekActive || armed || gateMs > 0 || flashLive || view.reveals.length > 0 || !!giveMine || mode === 'result';
+  const needTick = peekActive || armed || lastCall || flashLive || view.reveals.length > 0 || !!giveMine || mode === 'result';
   useNow(needTick, 100);
 
   // Reset local selection when the situation changes.
@@ -67,11 +68,7 @@ export function Table() {
   const armTimer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(armTimer.current), []);
 
-  // J can only swap one card: preselect it.
   const lookedRefs = view.power?.looked ?? [];
-  useEffect(() => {
-    if (mode === 'pswap' && lookedRefs.length === 1) setSel((cur) => (cur.some((r) => same(r, lookedRefs[0]!)) ? cur : [lookedRefs[0]!, ...cur.filter((r) => r.playerId === view.you)]));
-  }, [mode, lookedRefs.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleJump = () => {
     clearTimeout(armTimer.current);
@@ -105,14 +102,14 @@ export function Table() {
         setSel((cur) => (cur.some((r) => same(r, ref)) ? cur.filter((r) => !same(r, ref)) : cur.length >= needLook ? [...cur.slice(1), ref] : [...cur, ref]));
         break;
       case 'pswap':
-        if (lookedRefs.some((r) => same(r, ref))) setSel((cur) => [ref, ...cur.filter((r) => r.playerId === view.you)]);
-        else if (own && sv.state === 'down') setSel((cur) => [...cur.filter((r) => r.playerId !== view.you), ref]);
+        setSel((cur) => (cur.some((r) => same(r, ref)) ? cur.filter((r) => !same(r, ref)) : cur.length >= 2 ? [cur[1]!, ref] : [...cur, ref]));
         break;
     }
   };
 
   const ownSel = sel.find((r) => r.playerId === view.you);
-  const lookSel = sel.find((r) => r.playerId !== view.you);
+  const occupied = (r: SlotRef) => view.players.find((p) => p.id === r.playerId)?.slots[r.slot]?.state !== 'empty';
+  const canSwap = sel.length === 2 && sel.every(occupied);
 
   // ---- render helpers
   const peekFace = (ref: SlotRef) => {
@@ -150,13 +147,14 @@ export function Table() {
 
   // ---- instruction
   let instruction = '';
-  if (armed) instruction = t('ins.jump');
+  if (armed) instruction = lastCall ? `${t('ins.jump')} (${lastCallSecs}s)` : t('ins.jump');
+  else if (lastCall && mode === 'watch') instruction = t('ins.lastCall', { n: lastCallSecs });
   else
     switch (mode) {
       case 'peek2': instruction = t('ins.peek2'); break;
       case 'peekWait': instruction = peekActive ? t('ins.peekLook') : t('ins.peekWait'); break;
       case 'give': instruction = t('ins.give', { name: nameOf(giveMine!.receiver) }); break;
-      case 'choose': instruction = gateMs > 0 ? t('ins.waitDraw') : view.phase === 'FINAL_TURNS' ? t('ins.final') : t('ins.yourTurn'); break;
+      case 'choose': instruction = view.phase === 'FINAL_TURNS' ? t('ins.final') : view.discardTop ? t('ins.yourTurn') : t('ins.firstCard'); break;
       case 'take': instruction = t('ins.take'); break;
       case 'holding': instruction = t('ins.holding'); break;
       case 'look': instruction = t(`ins.look${powerKind}`); break;
@@ -168,10 +166,10 @@ export function Table() {
   const logLine = (i: number) => {
     const e = view.log[view.log.length - 1 - i];
     if (!e) return '';
-    return t(`log.${e.code}`, { a: nameOf(e.a ?? ''), b: nameOf(e.b ?? ''), card: e.card ? cardLabel(e.card) : '', n: e.n ?? '' });
+    return t(`log.${e.code}`, { a: nameOf(e.a ?? ''), b: nameOf(e.b ?? ''), c: nameOf(e.c ?? ''), card: e.card ? cardLabel(e.card) : '', n: e.n ?? '' });
   };
 
-  const canJump = view.jump.open && !!view.discardTop && view.phase !== 'INITIAL_PEEK';
+  const canJump = !showdown && !!view.discardTop;
   const handCols = me.slots.length > 4 ? 3 : 2;
 
   return (
@@ -196,7 +194,7 @@ export function Table() {
 
       <section className="opps" aria-label="opponents">
         {others.map((p) => (
-          <div key={p.id} className={`opp ${view.activeId === p.id && !showdown ? 'active' : ''} ${p.lostAtRound !== null ? 'lost' : ''}`}>
+          <div key={p.id} className={`opp ${view.activeId === p.id && !showdown && !lastCall ? 'active' : ''} ${p.lostAtRound !== null ? 'lost' : ''}`}>
             <div className="opp-head">
               <strong>{nameOf(p.id)}</strong>
               <small>{t('opp.cards', { n: p.cardCount })}</small>
@@ -227,7 +225,7 @@ export function Table() {
 
       <div className="log" aria-live="polite"><div>{logLine(0)}</div><div className="dim">{logLine(1)}</div></div>
 
-      <section className={`hand ${view.activeId === view.you && !showdown ? 'active' : ''} cols${handCols}`} aria-label="your cards">
+      <section className={`hand ${view.activeId === view.you && !showdown && !lastCall ? 'active' : ''} cols${handCols}`} aria-label="your cards">
         {me.slots.map((_, i) => renderSlot(me, i, 'hand'))}
       </section>
 
@@ -241,9 +239,9 @@ export function Table() {
           {mode === 'give' && <button className="btn primary" disabled={!ownSel} onClick={() => sendAction({ type: 'giveCard', slot: ownSel!.slot })}>{t('btn.give')} {Math.max(0, Math.ceil((giveMine!.deadlineMs - serverNow()) / 1000))}s</button>}
           {mode === 'choose' && (
             <>
-              <button className="btn primary" disabled={gateMs > 0} onClick={() => sendAction({ type: 'drawDeck' })}>{t('btn.draw')}{gateMs > 0 ? ` ${(gateMs / 1000).toFixed(1)}` : ''}</button>
-              <button className="btn" disabled={gateMs > 0 || !view.discardTop} onClick={() => setTakeMode(true)}>{t('btn.take')}</button>
-              {view.phase === 'AWAIT_ACTION' && <button className="btn warn" onClick={() => sendAction({ type: 'callStop' })}>{t('btn.stop')}</button>}
+              <button className="btn primary" onClick={() => sendAction({ type: 'drawDeck' })}>{t('btn.draw')}</button>
+              <button className="btn" disabled={!view.discardTop} onClick={() => setTakeMode(true)}>{t('btn.take')}</button>
+              {view.phase === 'AWAIT_ACTION' && view.discardTop && <button className="btn warn" onClick={() => sendAction({ type: 'callStop' })}>{t('btn.stop')}</button>}
             </>
           )}
           {mode === 'take' && (
@@ -266,7 +264,7 @@ export function Table() {
           )}
           {mode === 'pswap' && (
             <>
-              <button className="btn primary" disabled={!ownSel || !lookSel} onClick={() => sendAction({ type: 'powerSwap', looked: lookSel!, mySlot: ownSel!.slot })}>{t('btn.swap')}</button>
+              <button className="btn primary" disabled={!canSwap} onClick={() => sendAction({ type: 'powerSwap', first: sel[0]!, second: sel[1]! })}>{t('btn.swap')}</button>
               <button className="btn ghost" onClick={() => sendAction({ type: 'powerSwap', skip: true })}>{t('btn.skipPower')}</button>
             </>
           )}

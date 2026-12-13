@@ -2,7 +2,7 @@
  * Pisco rules engine. Pure functions only: no I/O, no timers, no hidden randomness.
  * Every function returns new state and never mutates its inputs.
  * Time is always passed in as `nowMs` (epoch milliseconds). Settings use seconds (peekSeconds,
- * giveSeconds) or milliseconds (jumpWindowMs) as named.
+ * giveSeconds, finalJumpSeconds).
  */
 import { INITIAL_PEEK_COUNT, LOG_LIMIT, MIN_PLAYERS, SLOTS_PER_HAND, WRONG_JUMP_REVEAL_MS } from './constants';
 import { cardPoints, makeDeck, scoreHand, shuffle } from './cards';
@@ -35,7 +35,7 @@ const fail = (code: string, message: string, silent = false): ActionError => ({ 
 const getPlayer = (s: GameState, id: string): PlayerState | undefined => s.players.find((p) => p.id === id);
 const awaiting = (s: GameState) => s.phase === 'AWAIT_ACTION' || s.phase === 'FINAL_TURNS';
 const inPlay = (s: GameState) =>
-  s.phase === 'AWAIT_ACTION' || s.phase === 'FINAL_TURNS' || s.phase === 'HOLDING_DRAWN' || s.phase === 'POWER_PENDING';
+  s.phase === 'AWAIT_ACTION' || s.phase === 'FINAL_TURNS' || s.phase === 'HOLDING_DRAWN' || s.phase === 'POWER_PENDING' || s.phase === 'LAST_CALL';
 const cardCount = (p: PlayerState) => p.slots.filter((x) => x.card).length;
 const topDiscard = (s: GameState): Card | null => s.discard[s.discard.length - 1] ?? null;
 const validIndex = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < 1000;
@@ -51,10 +51,15 @@ function reservedSlot(s: GameState, playerId: string, slot: number): boolean {
   return s.pendingGives.some((g) => g.receiver === playerId && g.slot === slot);
 }
 
-/** Put a card on the discard pile and (re)open the jump window. */
+/** Put a card on the discard pile. */
 function landOnDiscard(c: Ctx, card: Card) {
   c.s.discard.push(card);
-  c.s.jump = { openedAtMs: c.now, topRank: card.rank };
+  if (c.s.phase === 'LAST_CALL') restartLastCall(c);
+}
+
+/** (Re)starts the countdown for jumping in after the last turn. */
+function restartLastCall(c: Ctx) {
+  c.s.lastCallUntilMs = c.now + c.s.settings.finalJumpSeconds * 1000;
 }
 
 /** Empty slot + penalty placement: first empty slot (not reserved for a give), else a new slot. */
@@ -110,7 +115,7 @@ export function createGame(settings: Settings, playerIds: string[], rng: () => n
     stopCaller: null,
     finalTurnsLeft: [],
     power: null,
-    jump: null,
+    lastCallUntilMs: null,
     pendingGives: [],
     reveals: [],
     lastRound: null,
@@ -174,13 +179,13 @@ function dealRound(s: GameState, rng: () => number) {
     p.peek = null;
     p.acked = false;
   }
-  s.discard = [deck.pop()!];
+  s.discard = []; // the first player throws the first card
   s.deck = deck;
   s.held = null;
   s.stopCaller = null;
   s.finalTurnsLeft = [];
   s.power = null;
-  s.jump = null;
+  s.lastCallUntilMs = null;
   s.pendingGives = [];
   s.reveals = [];
   s.phase = 'INITIAL_PEEK';
@@ -204,10 +209,15 @@ function maybeStartPlay(c: Ctx) {
   if (c.now < endAt) return;
   s.phase = 'AWAIT_ACTION';
   s.activeId = s.firstId;
-  const top = topDiscard(s)!;
-  s.jump = { openedAtMs: c.now, topRank: top.rank };
   s.turnSeq++;
   c.events.push({ type: 'turn', playerId: s.activeId });
+}
+
+/** Ends the round once the last chance to jump is over. A pending give keeps it open. */
+function maybeEndRound(c: Ctx) {
+  const s = c.s;
+  if (s.phase !== 'LAST_CALL' || s.pendingGives.length || c.now < s.lastCallUntilMs!) return;
+  endRound(c, s.stopCaller);
 }
 
 function advanceTurn(c: Ctx) {
@@ -217,7 +227,8 @@ function advanceTurn(c: Ctx) {
   if (s.stopCaller) {
     const next = s.finalTurnsLeft.shift();
     if (!next) {
-      endRound(c, s.stopCaller);
+      s.phase = 'LAST_CALL';
+      restartLastCall(c);
       return;
     }
     s.activeId = next;
@@ -251,11 +262,13 @@ function executeGive(c: Ctx, giveId: number, slot: number) {
   from.card = null;
   from.version++;
   s.pendingGives = s.pendingGives.filter((x) => x.id !== giveId);
+  if (s.phase === 'LAST_CALL') restartLastCall(c);
   log(c, { code: 'gave', a: g.giver, b: g.receiver });
 }
 
 function endRound(c: Ctx, stopCaller: string | null) {
   const s = c.s;
+  s.lastCallUntilMs = null;
   // Resolve outstanding gives at random so no card is left in limbo.
   for (const g of [...s.pendingGives]) {
     const slot = randomOccupied(getPlayer(s, g.giver)!, c.rng);
@@ -267,7 +280,7 @@ function endRound(c: Ctx, stopCaller: string | null) {
     s.held = null;
   }
   s.power = null;
-  s.jump = null;
+  s.lastCallUntilMs = null;
   s.reveals = [];
 
   const totals: Record<string, number> = {};
@@ -301,16 +314,15 @@ function endRound(c: Ctx, stopCaller: string | null) {
   }
 }
 
-/** Housekeeping after every successful action: drop impossible gives, revalidate powers. */
+/** Housekeeping after every successful action: drop impossible gives and stale looked marks. */
 function cleanup(c: Ctx) {
   const s = c.s;
   s.pendingGives = s.pendingGives.filter((g) => cardCount(getPlayer(s, g.giver)!) > 0);
   if (s.phase === 'POWER_PENDING' && s.power && s.power.stage === 'swap') {
     s.power.looked = s.power.looked.filter((l) => {
       const sl = getPlayer(s, l.ref.playerId)?.slots[l.ref.slot];
-      return !!sl && !!sl.card && sl.version === l.version && l.ref.playerId !== s.activeId;
+      return !!sl && !!sl.card && sl.version === l.version;
     });
-    if (s.power.looked.length === 0) advanceTurn(c);
   }
 }
 
@@ -323,6 +335,7 @@ function handle(c: Ctx, playerId: string, a: Action): ActionError | null {
   switch (a.type) {
     case 'tick':
       maybeStartPlay(c);
+      maybeEndRound(c);
       return null;
     case 'endGame':
       if (s.phase === 'LOBBY' || s.phase === 'GAME_END') return fail('BAD_PHASE', 'Game is not running');
@@ -330,7 +343,7 @@ function handle(c: Ctx, playerId: string, a: Action): ActionError | null {
       s.held && s.discard.push(s.held);
       s.held = null;
       s.power = null;
-      s.jump = null;
+      s.lastCallUntilMs = null;
       c.events.push({ type: 'gameEnd' });
       return null;
     case 'forceNextRound':
@@ -404,16 +417,11 @@ function peekInitial(c: Ctx, me: PlayerState, slots: [number, number]): ActionEr
   return null;
 }
 
-function turnGate(c: Ctx): ActionError | null {
-  const j = c.s.jump;
-  if (j && c.now < j.openedAtMs + c.s.settings.jumpWindowMs) return fail('TOO_EARLY', 'Jump window still open', true);
-  return null;
-}
-
 function callStop(c: Ctx, me: PlayerState): ActionError | null {
   const s = c.s;
   if (s.phase !== 'AWAIT_ACTION') return fail('BAD_PHASE', 'You cannot stop now');
   if (s.activeId !== me.id) return fail('NOT_YOUR_TURN', 'Not your turn');
+  if (!topDiscard(s)) return fail('NO_DISCARD', 'Throw the first card before calling Stop');
   s.stopCaller = me.id;
   const i = s.players.findIndex((p) => p.id === me.id);
   s.finalTurnsLeft = [];
@@ -427,8 +435,6 @@ function drawDeck(c: Ctx, me: PlayerState): ActionError | null {
   const s = c.s;
   if (!awaiting(s)) return fail('BAD_PHASE', 'You cannot draw now');
   if (s.activeId !== me.id) return fail('NOT_YOUR_TURN', 'Not your turn');
-  const gate = turnGate(c);
-  if (gate) return gate;
   if (!ensureDeck(c)) {
     // Deck and discard both exhausted: round ends as if Stop was called.
     endRound(c, null);
@@ -436,7 +442,6 @@ function drawDeck(c: Ctx, me: PlayerState): ActionError | null {
   }
   s.held = s.deck.pop()!;
   s.phase = 'HOLDING_DRAWN';
-  s.jump = null;
   log(c, { code: 'drew', a: me.id });
   return null;
 }
@@ -445,8 +450,6 @@ function takeDiscard(c: Ctx, me: PlayerState, slot: number): ActionError | null 
   const s = c.s;
   if (!awaiting(s)) return fail('BAD_PHASE', 'You cannot take the discard now');
   if (s.activeId !== me.id) return fail('NOT_YOUR_TURN', 'Not your turn');
-  const gate = turnGate(c);
-  if (gate) return gate;
   const top = topDiscard(s);
   if (!top) return fail('NO_DISCARD', 'Discard pile is empty');
   if (!validIndex(slot) || !me.slots[slot]?.card) return fail('BAD_TARGET', 'Pick one of your cards');
@@ -527,20 +530,16 @@ function powerLook(c: Ctx, me: PlayerState, targets: SlotRef[]): ActionError | n
   });
   for (const l of looked) log(c, { code: 'looked', a: me.id, b: l.ref.playerId });
   s.power.looked = looked;
-  const candidates = looked.filter((l) => l.ref.playerId !== me.id);
-  if (s.power.kind === 'Q' || candidates.length === 0) {
-    advanceTurn(c);
-  } else {
-    s.power.stage = 'swap';
-    s.power.looked = candidates;
-  }
+  const onTable = s.players.reduce((n, p) => n + cardCount(p), 0);
+  if (s.power.kind === 'Q' || onTable < 2) advanceTurn(c);
+  else s.power.stage = 'swap';
   return null;
 }
 
 function powerSwap(
   c: Ctx,
   me: PlayerState,
-  a: { type: 'powerSwap'; looked: SlotRef; mySlot: number } | { type: 'powerSwap'; skip: true },
+  a: { type: 'powerSwap'; first: SlotRef; second: SlotRef } | { type: 'powerSwap'; skip: true },
 ): ActionError | null {
   const s = c.s;
   if (s.phase !== 'POWER_PENDING' || !s.power) return fail('BAD_PHASE', 'No power to use');
@@ -551,28 +550,29 @@ function powerSwap(
     return null;
   }
   if (s.power.stage !== 'swap') return fail('BAD_STAGE', 'Look first');
-  const { looked, mySlot } = a;
-  if (!looked || typeof looked.playerId !== 'string' || !validIndex(looked.slot)) return fail('BAD_TARGET', 'Invalid target');
-  if (looked.playerId === me.id) return fail('OWN_CARD', 'That card is already yours');
-  const entry = s.power.looked.find((l) => l.ref.playerId === looked.playerId && l.ref.slot === looked.slot);
-  if (!entry) return fail('BAD_TARGET', 'You did not look at that card');
-  const theirs = getPlayer(s, looked.playerId)?.slots[looked.slot];
-  if (!theirs || !theirs.card || theirs.version !== entry.version) return fail('STALE_TARGET', 'That card moved');
-  if (!validIndex(mySlot) || !me.slots[mySlot]?.card) return fail('BAD_TARGET', 'Pick one of your cards');
-  const mine = me.slots[mySlot]!;
-  const tmp = mine.card;
-  mine.card = theirs.card;
-  theirs.card = tmp;
-  mine.version++;
-  theirs.version++;
-  log(c, { code: 'powerSwapped', a: me.id, b: looked.playerId });
+  // J and K swap any two cards on the table, whether or not they were looked at.
+  const { first, second } = a;
+  for (const ref of [first, second]) {
+    if (!ref || typeof ref.playerId !== 'string' || !validIndex(ref.slot)) return fail('BAD_TARGET', 'Invalid target');
+  }
+  if (first.playerId === second.playerId && first.slot === second.slot) return fail('BAD_TARGET', 'Pick 2 different cards');
+  const x = getPlayer(s, first.playerId)?.slots[first.slot];
+  const y = getPlayer(s, second.playerId)?.slots[second.slot];
+  if (!x?.card || !y?.card) return fail('BAD_TARGET', 'That slot is empty');
+  const tmp = x.card;
+  x.card = y.card;
+  y.card = tmp;
+  x.version++;
+  y.version++;
+  if (first.playerId === second.playerId) log(c, { code: 'powerSwappedSame', a: me.id, b: first.playerId });
+  else log(c, { code: 'powerSwapped', a: me.id, b: first.playerId, c: second.playerId });
   advanceTurn(c);
   return null;
 }
 
 function jump(c: Ctx, me: PlayerState, target: SlotRef, expectedVersion: number): ActionError | null {
   const s = c.s;
-  if (!inPlay(s) || !s.jump) return fail('JUMP_CLOSED', 'Jump window is closed', true);
+  if (!inPlay(s)) return fail('JUMP_CLOSED', 'You cannot jump in now', true);
   const top = topDiscard(s);
   if (!top) return fail('JUMP_CLOSED', 'No card to match', true);
   if (!target || typeof target.playerId !== 'string' || !validIndex(target.slot) || !Number.isInteger(expectedVersion)) {
@@ -626,6 +626,10 @@ function giveCard(c: Ctx, me: PlayerState, slot: number): ActionError | null {
 function skipTurn(c: Ctx): ActionError | null {
   const s = c.s;
   if (!inPlay(s)) return fail('BAD_PHASE', 'No turn to skip');
+  if (s.phase === 'LAST_CALL') {
+    endRound(c, s.stopCaller);
+    return null;
+  }
   if (s.held) {
     const card = s.held;
     s.held = null;
@@ -701,7 +705,6 @@ export function viewFor(state: GameState, playerId: string, nowMs: number): Play
   });
 
   const isActor = s.activeId === playerId;
-  const gateUntil = s.jump ? s.jump.openedAtMs + s.settings.jumpWindowMs : 0;
   return {
     you: playerId,
     serverNowMs: nowMs,
@@ -716,7 +719,7 @@ export function viewFor(state: GameState, playerId: string, nowMs: number): Play
     discardTop: topDiscard(s),
     holding: !!s.held,
     held: isActor && s.held ? s.held : null,
-    jump: { open: !!s.jump && inPlay(s), topRank: s.jump ? s.jump.topRank : null, drawGateUntilMs: gateUntil },
+    lastCallUntilMs: s.lastCallUntilMs,
     pendingGives: s.pendingGives.map((g) => ({ ...g })),
     power: s.power
       ? {

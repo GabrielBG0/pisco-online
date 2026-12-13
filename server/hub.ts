@@ -529,13 +529,20 @@ export class Hub {
     }
 
     // Reveals: refresh snapshots when the reveal ends so the card is dropped from clients.
-    if (g.reveals.length) {
-      const next = Math.min(...g.reveals.map((r) => r.untilMs));
+    // Expired reveals stay in the state until the next action, so only future ones get a timer.
+    const reveals = g.reveals.filter((r) => r.untilMs > now);
+    if (reveals.length) {
+      const next = Math.min(...reveals.map((r) => r.untilMs));
       this.setTimer(room, 'reveal', next - now + 30, () => {
         this.broadcastViews(room);
         if (room.game) this.syncTimers(room, room.game);
       });
     } else this.clearTimer(room, 'reveal');
+
+    // Last chance to jump in after the final turn. A pending give holds it open.
+    if (g.phase === 'LAST_CALL' && !g.pendingGives.length) {
+      this.setTimer(room, 'lastCall', g.lastCallUntilMs! - now + 20, () => this.runServerAction(room, { type: 'tick' }));
+    } else this.clearTimer(room, 'lastCall');
 
     // Optional per turn timer.
     const secs = g.settings.turnTimeoutSeconds;

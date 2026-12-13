@@ -50,7 +50,7 @@ From the spec:
 | `continueAfterLoss` | off |
 | `maxRounds` | none |
 | `peekSeconds` | 5 |
-| `jumpWindowMs` | 2000 |
+| `finalJumpSeconds` | 5 |
 | `giveSeconds` | 10 (then the server picks a random card) |
 | Turn timer | off |
 | Max players | 6 (up to 8) |
@@ -58,16 +58,20 @@ From the spec:
 | Deck | 52 cards, no jokers, all kings worth 10 |
 | Initial peek | free choice of 2 of 4 cards |
 | Q | looks at any single card, including your own |
-| J and K swaps | optional, partner chosen blind from your own slots |
+| J | looks at any 1 card, then may swap any 2 cards |
+| K | looks at any 2 cards, then may swap any 2 cards |
+| J and K swaps | optional, independent of the cards looked at; both may belong to the same player |
 | Jumping during powers and final turns | allowed |
 | Stop | allowed at the start of any of your own turns, no penalty |
 | Placing into an empty slot | not allowed (only replace existing cards or discard) |
 
 Decisions the spec left open (all easy to change):
 
-- **Jump window closing.** A jump is accepted while a card sits on top of the discard pile and the next player has not started acting. When the next player draws from the deck the window closes (so the drawer cannot be exploited), and it reopens when any card lands on the discard pile. Drawing and taking the discard are blocked for `jumpWindowMs` after each landing. Stop is not gated.
+- **Jumping in has no time limit.** A jump is accepted whenever a card sits on top of the discard pile and is judged against the card on top when it arrives. Everyone holding a matching card may jump. If a different card landed first, the jump is a miss.
+- **First card.** A round starts with an empty discard pile. The first player draws and throws the first card. Stop is not allowed while the pile is empty.
+- **Last call.** After the last turn the phase is `LAST_CALL`: a `finalJumpSeconds` countdown that restarts when a card lands or a give resolves, and waits for pending gives. The host can end it with "Skip current turn".
 - **Skipping a power.** `powerSwap { skip: true }` is accepted both before looking (skip the whole power) and after looking (skip the swap).
-- **Stale power targets.** If a jump empties or changes a card you looked at while you decide on a J or K swap, that candidate is dropped. If none is left the power ends. A look at an empty slot is rejected and you pick again.
+- **Power targets.** A jump during a J or K swap does not end the power; you can still swap any two cards left on the table, and an empty slot is rejected. A look at an empty slot is rejected and you pick again.
 - **Reserved slot during a give.** The slot a jump emptied on another player is reserved for the card being given, so a penalty card never lands there.
 - **Gives at round end.** Outstanding gives are resolved at random when the round ends. A give is cancelled if the giver has no cards left.
 - **Deck fully exhausted** (deck empty and only the top discard left): the round ends immediately and scores as if Stop was called (`stopCaller` is null).

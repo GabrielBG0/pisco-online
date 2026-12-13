@@ -39,8 +39,7 @@ export function botAction(view: PlayerView, rng: () => number, nowMs: number, op
   switch (view.phase) {
     case 'AWAIT_ACTION':
     case 'FINAL_TURNS': {
-      if (view.phase === 'AWAIT_ACTION' && rng() < (opts.stopChance ?? 0.05)) return { type: 'callStop' };
-      if (nowMs < view.jump.drawGateUntilMs) return null;
+      if (view.phase === 'AWAIT_ACTION' && view.discardTop && rng() < (opts.stopChance ?? 0.05)) return { type: 'callStop' };
       if (view.discardTop && myDown.length && rng() < 0.3) return { type: 'takeDiscard', slot: pick(myDown) };
       return { type: 'drawDeck' };
     }
@@ -59,9 +58,10 @@ export function botAction(view: PlayerView, rng: () => number, nowMs: number, op
         }
         return { type: 'powerLook', targets };
       }
-      const cand = pw.looked.filter((r) => r.playerId !== view.you);
-      if (!cand.length || !myDown.length || rng() < 0.4) return { type: 'powerSwap', skip: true };
-      return { type: 'powerSwap', looked: pick(cand), mySlot: pick(myDown) };
+      if (allDown.length < 2 || rng() < 0.4) return { type: 'powerSwap', skip: true };
+      const first = pick(allDown);
+      const second = pick(allDown.filter((t) => t.playerId !== first.playerId || t.slot !== first.slot));
+      return { type: 'powerSwap', first, second };
     }
     default:
       return null;

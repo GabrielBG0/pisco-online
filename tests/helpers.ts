@@ -23,7 +23,7 @@ export interface Rig {
   phase?: GameState['phase'];
 }
 
-/** Returns a state in AWAIT_ACTION with deterministic cards and an already closed draw gate. */
+/** Returns a state in AWAIT_ACTION with deterministic cards. */
 export function setup(n = 3, settings: Partial<Settings> = {}, rig: Rig = {}): GameState {
   const ids = Array.from({ length: n }, (_, i) => `p${i}`);
   let s = createGame({ ...DEFAULT_SETTINGS, ...settings }, ids, rng);
@@ -40,7 +40,6 @@ export function setup(n = 3, settings: Partial<Settings> = {}, rig: Rig = {}): G
   });
   s.deck = (rig.deck ?? ['9S', '9H', '9D', '9C', '10S', '10H']).map(c);
   s.discard = (rig.discard ?? ['6S']).map(c);
-  s.jump = { openedAtMs: 0, topRank: s.discard[s.discard.length - 1]!.rank };
   if (rig.active) s.activeId = rig.active;
   if (rig.phase) s.phase = rig.phase;
   return s;
