@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Sheet } from '../components/Overlay';
-import { CheckIcon, ChevronLeft, ChevronRight, GlobeIcon, ScoresIcon, SoundIcon, XIcon } from '../components/Icons';
+import { CheckIcon, ChevronLeft, ChevronRight, GlobeIcon, HelpIcon, ScoresIcon, SoundIcon, XIcon } from '../components/Icons';
 import { hostCmd, setLang, setSound, useStore } from '../store';
 import { useT } from '../useT';
 import type { Lang } from '../i18n';
@@ -25,12 +25,14 @@ export const LANGS: { lang: Lang; key: string }[] = [
 export function MenuSheet({
   onClose,
   onScores,
+  onHelp,
   onLanguage,
   onEnd,
   onLeave,
 }: {
   onClose: () => void;
   onScores: () => void;
+  onHelp: () => void;
   onLanguage: () => void;
   onEnd: () => void;
   onLeave: () => void;
@@ -61,6 +63,7 @@ export function MenuSheet({
         </>
       )}
       <Row icon={<ScoresIcon />} label={t('hdr.scores')} onClick={onScores} />
+      <Row icon={<HelpIcon />} label={t('menu.help')} onClick={onHelp} />
       <Row icon={<SoundIcon />} label={t('hdr.sound')} value={s.sound ? t('menu.on') : t('menu.off')} onClick={() => setSound(!s.sound)} />
       <Row icon={<GlobeIcon />} label={t('menu.language')} value={langName} onClick={onLanguage} />
       <Row icon={<ChevronLeft />} label={t('menu.leaveGame')} onClick={onLeave} danger />
@@ -123,6 +126,39 @@ export function LanguageSheet({ onClose }: { onClose: () => void }) {
             {lang === l.lang && <CheckIcon />}
           </button>
         ))}
+      </div>
+    </Sheet>
+  );
+}
+
+/** How to play (S04). */
+export function HelpSheet({ onClose }: { onClose: () => void }) {
+  const t = useT();
+  return (
+    <Sheet
+      title={t('menu.help')}
+      onClose={onClose}
+      footer={
+        <button type="button" className="btn primary" onClick={onClose}>
+          {t('help.gotIt')}
+        </button>
+      }
+    >
+      <div className="help">
+        <h3>{t('help.h1')}</h3>
+        <p>
+          {t('help.p1a')} <strong>{t('help.p1b')}</strong> {t('help.p1c')}
+        </p>
+        <h3>{t('help.h2')}</h3>
+        <p>{t('help.p2')}</p>
+        <h3>{t('help.h3')}</h3>
+        <p>{t('help.p3')}</p>
+        <h3>{t('help.h4')}</h3>
+        <p>
+          <strong>Q</strong> {t('help.q')} <strong>J</strong> {t('help.j')} <strong>K</strong> {t('help.k')}
+        </p>
+        <h3>{t('help.h5')}</h3>
+        <p>{t('help.p5')}</p>
       </div>
     </Sheet>
   );

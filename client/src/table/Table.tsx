@@ -14,7 +14,8 @@ import { Piles } from './Piles';
 import { Hand } from './Hand';
 import { ActionBar, type BarButton } from './ActionBar';
 import { TableHeader } from './TableHeader';
-import { LanguageSheet, MenuSheet, ScoresSheet } from './Sheets';
+import { OfflineIcon } from '../components/Icons';
+import { HelpSheet, LanguageSheet, MenuSheet, ScoresSheet } from './Sheets';
 import { FinalStandings } from './FinalStandings';
 import { slotKey } from './derive';
 
@@ -59,7 +60,7 @@ function useBoxSize<T extends HTMLElement>() {
 /** Turn deadline from the server, when it sends one (older servers do not). */
 const turnDeadline = (v: PlayerView): number | null => (v as PlayerView & { turnDeadlineMs?: number | null }).turnDeadlineMs ?? null;
 
-type SheetKind = 'menu' | 'scores' | 'lang' | null;
+type SheetKind = 'menu' | 'scores' | 'lang' | 'help' | null;
 type DialogKind = 'end' | 'leave' | 'stop' | null;
 
 export function Table() {
@@ -553,11 +554,24 @@ export function Table() {
           )}
         </div>
         <ActionBar rect={L.bar} buttons={buttons} stopHold={stopHold} holding={holdP !== null} />
+        {s.status !== 'open' && (
+          // Offline (S07): the table stays visible but dim and inert until the socket is back.
+          <div className="net-scrim" role="status">
+            <div className="toast cost in-stage net-toast">
+              <OfflineIcon />
+              {t('net.seatSafe')}
+            </div>
+            <p className="net-note" style={{ top: L.labelY + 20 }}>
+              {t('net.comeBack')}
+            </p>
+          </div>
+        )}
       </div>
       {sheet === 'menu' && (
         <MenuSheet
           onClose={() => setSheet(null)}
           onScores={() => setSheet('scores')}
+          onHelp={() => setSheet('help')}
           onLanguage={() => setSheet('lang')}
           onEnd={() => {
             setSheet(null);
@@ -571,6 +585,7 @@ export function Table() {
       )}
       {sheet === 'scores' && <ScoresSheet onClose={() => setSheet(null)} />}
       {sheet === 'lang' && <LanguageSheet onClose={() => setSheet(null)} />}
+      {sheet === 'help' && <HelpSheet onClose={() => setSheet(null)} />}
       {dialog === 'end' && (
         <Dialog
           title={t('confirm.endTitle')}

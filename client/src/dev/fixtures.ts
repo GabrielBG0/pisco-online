@@ -248,7 +248,7 @@ export function loadFixture(params: URLSearchParams) {
   const changed: Store['changed'] = {};
   for (const [k] of fx.prevVersions ?? []) changed[k] = { until: Date.now() + (params.has('still') ? 600_000 : CHANGED_MS), swap: true };
   devLoad?.({
-    status: 'open',
+    status: params.get('net') === 'off' ? 'reconnecting' : 'open',
     everOpen: true,
     authRequired: false,
     playerId: 'p0',
@@ -264,4 +264,7 @@ export function loadFixture(params: URLSearchParams) {
     ...fx.patch,
   });
   fx.after?.();
+  // ?err=CODE shows the toast an error from the server would.
+  const err = params.get('err');
+  if (err) showToast({ kind: err === 'RATE_LIMIT' ? 'neutral' : 'cost', key: `err.${err}` });
 }

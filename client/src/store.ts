@@ -130,7 +130,8 @@ export function showToast(msg: ToastMsg) {
 }
 function toast(code: string) {
   const key = `err.${code}`;
-  showToast({ kind: 'cost', key: translate(state.lang, key) === key ? 'err.generic' : key });
+  // "Slow down" is a nudge, not a loss: neutral toast (S10).
+  showToast({ kind: code === 'RATE_LIMIT' ? 'neutral' : 'cost', key: translate(state.lang, key) === key ? 'err.generic' : key });
 }
 export const dismissToast = () => set({ toast: null });
 

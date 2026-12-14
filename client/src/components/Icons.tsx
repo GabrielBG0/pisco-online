@@ -63,3 +63,29 @@ export const OfflineIcon = () => (
     <circle cx="11" cy="17" r="1" fill="currentColor" />
   </svg>
 );
+export const PlusIcon = () => (
+  <svg {...P}>
+    <path d="M11 4v14M4 11h14" />
+  </svg>
+);
+export const MinusIcon = () => (
+  <svg {...P}>
+    <path d="M4 11h14" />
+  </svg>
+);
+export const CopyIcon = () => (
+  <svg {...P}>
+    <rect x="7" y="7" width="11" height="11" rx="2" />
+    <path d="M4 14V5a1 1 0 0 1 1-1h9" />
+  </svg>
+);
+export const ShareIcon = () => (
+  <svg {...P}>
+    <path d="M11 3v11M7 7l4-4 4 4M5 11v7a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-7" />
+  </svg>
+);
+export const CrownIcon = () => (
+  <svg {...P} width={16} height={16}>
+    <path d="M3 16h16M4 14L3 6l5 4 3-6 3 6 5-4-1 8z" />
+  </svg>
+);
