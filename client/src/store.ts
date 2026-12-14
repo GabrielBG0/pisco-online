@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { loadFonts } from './fonts';
 import type { Card, PlayerView, RoundResult, Settings, SlotRef } from '@shared/types';
 import type { ClientMsg, HostCmd, RoomPlayerInfo, ServerMsg } from '@shared/protocol';
 import { DEFAULT_SETTINGS } from '@shared/constants';
@@ -90,7 +91,10 @@ let state: Store = {
   user: null,
   authBusy: false,
 };
-if (typeof document !== 'undefined') document.documentElement.lang = state.lang;
+if (typeof document !== 'undefined') {
+  document.documentElement.lang = state.lang;
+  loadFonts(state.lang);
+}
 const listeners = new Set<() => void>();
 export const getState = () => state;
 function set(patch: Partial<Store>) {
@@ -112,6 +116,7 @@ export const serverNow = () => Date.now() + state.offsetMs;
 export function setLang(lang: Lang) {
   lsSet('pisco.lang', lang);
   document.documentElement.lang = lang;
+  loadFonts(lang);
   set({ lang });
 }
 export function setSound(on: boolean) {

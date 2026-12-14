@@ -1,5 +1,7 @@
-/** All UI strings. English is the default, pt-BR is the second language. No em dashes in copy. */
-export type Lang = 'en' | 'pt-BR';
+/** All UI strings. English is the default; pt-BR and Japanese (i18n-ja.ts) follow it key by key. No em dashes in copy. */
+import { ja } from './i18n-ja';
+
+export type Lang = 'en' | 'pt-BR' | 'ja';
 
 const en = {
   'app.title': 'Pisco',
@@ -765,7 +767,7 @@ const ptBR: Record<Key, string> = {
   'net.comeBack': 'Cartas e pontos voltam assim que você estiver online',
 };
 
-const dict = { en, 'pt-BR': ptBR } as Record<Lang, Record<string, string>>;
+const dict = { en, 'pt-BR': ptBR, ja } as Record<Lang, Record<string, string>>;
 
 export const ALL_KEYS = Object.keys(en) as Key[];
 export const DICTS = dict;
@@ -774,11 +776,12 @@ export const DICTS = dict;
 export function detectLang(): Lang {
   try {
     const saved = localStorage.getItem('pisco.lang');
-    if (saved === 'en' || saved === 'pt-BR') return saved;
+    if (saved === 'en' || saved === 'pt-BR' || saved === 'ja') return saved;
   } catch {
     /* ignore */
   }
-  return (typeof navigator !== 'undefined' ? navigator.language : 'en').toLowerCase().startsWith('pt') ? 'pt-BR' : 'en';
+  const nav = (typeof navigator !== 'undefined' ? navigator.language : 'en').toLowerCase();
+  return nav.startsWith('pt') ? 'pt-BR' : nav.startsWith('ja') ? 'ja' : 'en';
 }
 
 /**

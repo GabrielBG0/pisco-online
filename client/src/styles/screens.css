@@ -109,7 +109,7 @@
 .lobby .topbar { margin: 0; }
 .lobby .big-code { margin-top: -4px; }
 .two-btns { display: flex; gap: 16px; }
-.two-btns .btn { flex: 1; }
+.two-btns .btn { flex: 1; font-size: 16px; padding: 0 10px; white-space: nowrap; min-width: 0; }
 .list-head { display: flex; align-items: baseline; justify-content: space-between; margin-top: 4px; }
 .list-head h2 { font-size: 16px; font-weight: 800; margin: 0; }
 .list-head span { color: var(--muted); font-size: 13px; font-weight: 800; }

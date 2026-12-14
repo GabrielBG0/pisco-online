@@ -46,7 +46,7 @@ export function Seat({
   // Same for the tag, whose width is estimated from its text (11px, bold).
   // In a crowded top row the tag uses smaller type so short words still fit; longer ones end in an ellipsis.
   const tight = tagMax !== undefined && tagMax < TAG_W;
-  const tagW = tag ? Math.min(TAG_W, tagMax ?? TAG_W, Math.round(tag.text.length * (tight ? 6.4 : 6.6) + (tight ? 14 : 18))) : 0;
+  const tagW = tag ? Math.min(TAG_W, tagMax ?? TAG_W, Math.round(textWidth(tag.text, tight ? 6.4 : 6.6) + (tight ? 14 : 18))) : 0;
   const tagLeft = Math.max(2, Math.min(stageW - 2 - tagW, tagCenter(seat) - tagW / 2));
   const cardsBottom = seat.slots.length ? Math.max(...seat.slots.map((r) => r.y + r.h)) : seat.y + 26 + seat.card.h;
   return (
@@ -79,4 +79,11 @@ export function Seat({
       )}
     </div>
   );
+}
+
+/** Rough width of a tag's text: Japanese and other full width characters take about 12.5px (tags are 12px in Japanese). */
+function textWidth(text: string, latin: number): number {
+  let w = 0;
+  for (const ch of text) w += /[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 12.5 : latin;
+  return w;
 }

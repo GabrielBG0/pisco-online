@@ -13,6 +13,18 @@ describe('i18n and copy', () => {
     for (const k of ALL_KEYS) expect(DICTS['pt-BR'][k], k).toBeTruthy();
     expect(Object.keys(DICTS['pt-BR']).sort()).toEqual(Object.keys(DICTS.en).sort());
   });
+  it('Japanese has every English key, no others, and the same {placeholders}', () => {
+    const holes = (x: string) => [...x.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+    expect(Object.keys(DICTS.ja).sort()).toEqual(Object.keys(DICTS.en).sort());
+    for (const k of ALL_KEYS) {
+      expect(DICTS.ja[k], k).toBeTruthy();
+      expect(holes(DICTS.ja[k]!), k).toEqual(holes(DICTS.en[k]!));
+    }
+  });
+  it('pt-BR has the same {placeholders} as English', () => {
+    const holes = (x: string) => [...x.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+    for (const k of ALL_KEYS) expect(holes(DICTS['pt-BR'][k]!), k).toEqual(holes(DICTS.en[k]!));
+  });
   it('every t("key") used in the client exists', () => {
     const used = new Set<string>();
     for (const f of files.filter((x) => x.endsWith('.tsx') || x.endsWith('.ts'))) {

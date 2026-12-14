@@ -18,9 +18,10 @@
   --ok: #7ee2a8;
   --about: #24405c;
   --cost: #8a3626;
-  --sans: 'Figtree', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --title: 'Fraunces', Georgia, serif;
-  --num: 'Source Serif 4', Georgia, serif;
+  /* Noto JP is only loaded for Japanese (fonts.ts); Latin text keeps the Latin fonts. */
+  --sans: 'Figtree', 'Noto Sans JP', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --title: 'Fraunces', 'Noto Serif JP', Georgia, serif;
+  --num: 'Source Serif 4', 'Noto Serif JP', Georgia, serif;
   --tap: 44px;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -178,3 +179,7 @@ button:disabled { cursor: default; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .card.changed { animation: none; }
 }
+
+/* ---------- Japanese: strict line breaks, phrase aware wrapping where supported, nothing under 12px */
+:lang(ja) body { line-break: strict; word-break: auto-phrase; font-feature-settings: 'palt'; }
+:lang(ja) .seat-tag, :lang(ja) .seat-tag.tight { font-size: 12px; }

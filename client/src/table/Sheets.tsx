@@ -19,6 +19,7 @@ function Row({ icon, label, value, onClick, danger }: { icon: ReactNode; label: 
 export const LANGS: { lang: Lang; key: string }[] = [
   { lang: 'en', key: 'lang.en' },
   { lang: 'pt-BR', key: 'lang.pt' },
+  { lang: 'ja', key: 'lang.ja' },
 ];
 
 /** Game menu. Host actions first, then scores, sound, language, leave. */
