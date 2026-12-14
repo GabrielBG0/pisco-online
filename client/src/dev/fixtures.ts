@@ -243,7 +243,10 @@ export function loadFixture(params: URLSearchParams) {
   const name = params.get('fixture') ?? 'turn';
   const o: Opts = { n: Number(params.get('n') ?? 6), hand: Number(params.get('hand') ?? 4), opp: Number(params.get('opp') ?? 4) };
   const fx = (F[name] ?? F.turn!)(o);
-  const view: PlayerView = viewFor(fx.s, 'p0', NOW);
+  // ?timer=24: a 30 s turn timer with 24 s left, as a server with turn deadlines sends it.
+  const left = params.get('timer');
+  if (left) fx.s.settings.turnTimeoutSeconds = 30;
+  const view: PlayerView = { ...viewFor(fx.s, 'p0', NOW), turnDeadlineMs: left ? Date.now() + Number(left) * 1000 : null };
   // Slots that "just changed" get the outline, as if a previous view had an older version.
   const changed: Store['changed'] = {};
   for (const [k] of fx.prevVersions ?? []) changed[k] = { until: Date.now() + (params.has('still') ? 600_000 : CHANGED_MS), swap: true };
@@ -266,5 +269,5 @@ export function loadFixture(params: URLSearchParams) {
   fx.after?.();
   // ?err=CODE shows the toast an error from the server would.
   const err = params.get('err');
-  if (err) showToast({ kind: err === 'RATE_LIMIT' ? 'neutral' : 'cost', key: `err.${err}` });
+  if (err) showToast(err.startsWith('toast.') ? { kind: 'cost', key: err } : { kind: err === 'RATE_LIMIT' || err === 'STALE' ? 'neutral' : 'cost', key: `err.${err}` });
 }

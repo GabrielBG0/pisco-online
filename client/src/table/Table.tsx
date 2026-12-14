@@ -58,7 +58,8 @@ function useBoxSize<T extends HTMLElement>() {
 }
 
 /** Turn deadline from the server, when it sends one (older servers do not). */
-const turnDeadline = (v: PlayerView): number | null => (v as PlayerView & { turnDeadlineMs?: number | null }).turnDeadlineMs ?? null;
+/** Older servers send no turnDeadlineMs: then there is no countdown. */
+const turnDeadline = (v: PlayerView): number | null => v.turnDeadlineMs ?? null;
 
 type SheetKind = 'menu' | 'scores' | 'lang' | 'help' | null;
 type DialogKind = 'end' | 'leave' | 'stop' | null;

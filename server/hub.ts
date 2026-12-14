@@ -44,6 +44,8 @@ interface Room {
   lastActive: number;
   timers: Map<string, NodeJS.Timeout>;
   turnTimerSeq: number;
+  /** When the running turn timer fires (server time), sent in every view; null with no timer. */
+  turnDeadlineMs: number | null;
   /** Active initial or power peeks per player, to resend after a reconnect. */
   peeks: Map<string, { refs: unknown; cards: unknown; expiresAtMs: number; initial: boolean }>;
 }
@@ -296,6 +298,7 @@ export class Hub {
       lastActive: this.now(),
       timers: new Map(),
       turnTimerSeq: -1,
+      turnDeadlineMs: null,
       peeks: new Map(),
     };
     this.rooms.set(code, room);
@@ -333,7 +336,7 @@ export class Hub {
     this.sendTo(conn, { type: 'hello', token: p.token, playerId: p.id });
     this.sendRoom(room, conn);
     if (room.game) {
-      this.sendTo(conn, { type: 'view', view: viewFor(room.game, p.id, this.now()) });
+      this.sendTo(conn, { type: 'view', view: this.viewOf(room, p.id, this.now()) });
       const pk = room.peeks.get(p.id);
       if (pk && pk.expiresAtMs > this.now()) {
         this.sendTo(conn, { type: 'peek', refs: pk.refs as never, cards: pk.cards as never, durationMs: pk.expiresAtMs - this.now(), initial: pk.initial });
@@ -436,7 +439,9 @@ export class Hub {
     if (!game) return conn && this.err(conn, 'NO_GAME', 'No game running');
     const res = applyAction(game, playerId, action, this.now(), this.rng);
     if (res.error) {
-      if (conn && !res.error.silent && !server) this.err(conn, res.error.code, res.error.message);
+      // A jump that lost the race stays silent in the engine, but the jumper is told ("Too slow").
+      const tellJumper = res.error.code === 'STALE' && action.type === 'jump';
+      if (conn && (!res.error.silent || tellJumper) && !server) this.err(conn, res.error.code, res.error.message);
       else if (conn && server) this.err(conn, res.error.code, res.error.message);
       return;
     }
@@ -455,15 +460,21 @@ export class Hub {
         this.broadcast(room, { type: 'event', event: ev });
       }
     }
-    this.broadcastViews(room);
+    // Timers first: they set the turn deadline that the views carry.
     this.syncTimers(room, game);
+    this.broadcastViews(room);
   }
 
   private broadcastViews(room: Room) {
     const g = room.game;
     if (!g) return;
     const t = this.now();
-    for (const p of room.players) if (p.conn) this.sendTo(p.conn, { type: 'view', view: viewFor(g, p.id, t) });
+    for (const p of room.players) if (p.conn) this.sendTo(p.conn, { type: 'view', view: this.viewOf(room, p.id, t) });
+  }
+
+  /** The engine's view plus what only the server knows: the turn deadline. */
+  private viewOf(room: Room, playerId: string, now: number) {
+    return { ...viewFor(room.game!, playerId, now), turnDeadlineMs: room.turnDeadlineMs };
   }
 
   // ---------------------------------------------------------------- timers
@@ -492,6 +503,8 @@ export class Hub {
   private clearTimers(room: Room) {
     for (const t of room.timers.values()) clearTimeout(t);
     room.timers.clear();
+    room.turnTimerSeq = -1;
+    room.turnDeadlineMs = null;
   }
 
   private syncTimers(room: Room, g: GameState) {
@@ -534,8 +547,8 @@ export class Hub {
     if (reveals.length) {
       const next = Math.min(...reveals.map((r) => r.untilMs));
       this.setTimer(room, 'reveal', next - now + 30, () => {
-        this.broadcastViews(room);
         if (room.game) this.syncTimers(room, room.game);
+        this.broadcastViews(room);
       });
     } else this.clearTimer(room, 'reveal');
 
@@ -550,14 +563,16 @@ export class Hub {
     if (secs && playing) {
       if (room.turnTimerSeq !== g.turnSeq) {
         room.turnTimerSeq = g.turnSeq;
+        room.turnDeadlineMs = now + secs * 1000;
         const seq = g.turnSeq;
         this.setTimer(room, 'turn', secs * 1000, () => {
-          if (room.game && room.game.turnSeq === seq) this.runServerAction(room, { type: 'skipTurn' });
+          if (room.game && room.game.turnSeq === seq) this.runServerAction(room, { type: 'skipTurn', timedOut: true });
         });
       }
     } else {
       this.clearTimer(room, 'turn');
       room.turnTimerSeq = -1;
+      room.turnDeadlineMs = null;
     }
   }
 

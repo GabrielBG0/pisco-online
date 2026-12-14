@@ -153,7 +153,8 @@ export type Action =
   | { type: 'ackRound' }
   // Server only (never accepted from clients):
   | { type: 'tick' }
-  | { type: 'skipTurn' }
+  /** `timedOut` when the turn timer ran out (logged as timedOut), otherwise a host skip (logged as skipped). */
+  | { type: 'skipTurn'; timedOut?: boolean }
   | { type: 'endGame' }
   | { type: 'forceNextRound' };
 
@@ -230,6 +231,12 @@ export interface PlayerView {
   /** The drawn card, only for the active player. */
   held: Card | null;
   lastCallUntilMs: number | null;
+  /**
+   * When the active player's turn timer runs out (server time), or null with no timer.
+   * The engine has no timers: viewFor leaves it null and the server fills it in. Clients must
+   * also cope with it missing (older servers).
+   */
+  turnDeadlineMs: number | null;
   pendingGives: PendingGive[];
   /** Power in progress. `looked` only for the acting player, and only refs, never values. */
   power: { kind: 'Q' | 'J' | 'K'; stage: 'look' | 'swap'; looked: SlotRef[] } | null;

@@ -351,7 +351,7 @@ function handle(c: Ctx, playerId: string, a: Action): ActionError | null {
       startNextRound(c);
       return null;
     case 'skipTurn':
-      return skipTurn(c);
+      return skipTurn(c, a.timedOut === true);
   }
 
   const me = getPlayer(s, playerId);
@@ -623,7 +623,7 @@ function giveCard(c: Ctx, me: PlayerState, slot: number): ActionError | null {
   return null;
 }
 
-function skipTurn(c: Ctx): ActionError | null {
+function skipTurn(c: Ctx, timedOut: boolean): ActionError | null {
   const s = c.s;
   if (!inPlay(s)) return fail('BAD_PHASE', 'No turn to skip');
   if (s.phase === 'LAST_CALL') {
@@ -636,7 +636,7 @@ function skipTurn(c: Ctx): ActionError | null {
     landOnDiscard(c, card);
     log(c, { code: 'discarded', a: s.activeId, card });
   }
-  log(c, { code: 'skipped', a: s.activeId });
+  log(c, { code: timedOut ? 'timedOut' : 'skipped', a: s.activeId });
   advanceTurn(c);
   return null;
 }
@@ -720,6 +720,7 @@ export function viewFor(state: GameState, playerId: string, nowMs: number): Play
     holding: !!s.held,
     held: isActor && s.held ? s.held : null,
     lastCallUntilMs: s.lastCallUntilMs,
+    turnDeadlineMs: null,
     pendingGives: s.pendingGives.map((g) => ({ ...g })),
     power: s.power
       ? {

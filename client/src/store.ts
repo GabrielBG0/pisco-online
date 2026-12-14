@@ -130,8 +130,8 @@ export function showToast(msg: ToastMsg) {
 }
 function toast(code: string) {
   const key = `err.${code}`;
-  // "Slow down" is a nudge, not a loss: neutral toast (S10).
-  showToast({ kind: code === 'RATE_LIMIT' ? 'neutral' : 'cost', key: translate(state.lang, key) === key ? 'err.generic' : key });
+  // "Slow down" and "Too slow" are nudges, not losses: neutral toasts (S10, J05).
+  showToast({ kind: code === 'RATE_LIMIT' || code === 'STALE' ? 'neutral' : 'cost', key: translate(state.lang, key) === key ? 'err.generic' : key });
 }
 export const dismissToast = () => set({ toast: null });
 
